@@ -1,0 +1,29 @@
+# ChatHA
+
+Öffne die App über Home Assistant und aktiviere „In der Seitenleiste anzeigen“. Die App nutzt Ingress ohne veröffentlichten Port. Der gewählte Konversationsagent und dessen Werkzeuge laufen in Home Assistant. Die Aktionen laufen unter der Identität der App. Der Zugriff ist für das bisherige Administratorkonto vorgesehen.
+
+## Daten und Zugriff
+
+In der SMB-Freigabe `addon_configs/local_ki_chat` enthält `users.json` eine JSON-Liste der zulässigen HA-Benutzer-IDs. Nur Administratoren eintragen. Wird ein Administrator heruntergestuft, seine ID entfernen und die App neu starten. Fehlt die Liste, verweigert die App den Start.
+
+Beim ersten Start wird pro Benutzer die bisherige Datei `ki_chat.<Benutzer-ID>` aus demselben Verzeichnis in den privaten Speicher der App importiert. Vorhandene Daten werden nie überschrieben. Nach geprüftem Import die Importdatei entfernen. Die laufende App speichert Verläufe in `/data`. Sichere die App samt Daten mit Home Assistant vor einer Deinstallation. Die alte Integration wird nicht synchronisiert.
+
+## Aktualisieren
+
+Die Dateien im SMB-Ordner `addons/ki_chat` ersetzen, die Version in config.yaml erhöhen und im App-Store nach Updates suchen. Aktualisieren oder über das App-Menü neu erstellen. Ein einfacher Neustart lädt den bereits gebauten Container. Die App lässt sich unabhängig von Core stoppen und starten. Unterbrochene Anfragen werden nicht erneut gesendet.
+
+Die Optionen `ollama_host` und `ollama_port` bestimmen den Server für Modellliste, Modellstatus und direkte Chat-Anfragen. timeout ist die Wartezeit in Sekunden für die Verarbeitung bei Ollama und optional HA-MCP. Nach einem Zeitlimit kann die Aufgabe in HA weiterlaufen.
+
+## Ressourcen
+
+Der Prozess begrenzt seinen virtuellen Adressraum auf 192 MiB und senkt seine CPU-Priorität. Es gibt höchstens fünf gleichzeitige HTTP-Verbindungen in Bearbeitung und zwei gleichzeitige Agentenaufrufe. Zwischen zwei neuen Aufrufen liegen mindestens drei Sekunden. Die Modellliste wird höchstens alle 30 Sekunden abgefragt und der Modellstatus höchstens alle zehn Sekunden. Ein zeitüberschrittener Aufruf kann in Home Assistant noch weiterlaufen.
+
+Die Verlaufsdateien in /data/history sind auf je 2 MiB und zusammen 4 MiB begrenzt. Ein atomarer Schreibvorgang braucht zusätzlich höchstens 2 MiB. Bei weniger als 1 GiB freiem Speicher werden Schreibzugriffe abgelehnt. Die Grenzen gelten für die Chatdaten, nicht für Container-Images, Sicherungen oder Protokolle von Home Assistant. Löschen erfolgt nur auf Anforderung. Die App akzeptiert bis zu 200 Chats je Konto, 250 Fragen pro Chat, 24.000 Zeichen pro Frage und 64 KiB pro gespeicherter Antwort. Bei Überschreitung bleibt der alte Verlauf erhalten.
+
+Die interne App-ID bleibt local_ki_chat. Der Name in der Seitenleiste lautet ChatHA. Bei Neuinstallation users.json als Liste von HA-Administrator-IDs in addon_configs/local_ki_chat anlegen. Nur die persönliche Benutzer-ID eintragen, niemals ein Token.
+
+## Chatmodus
+
+HA-MCP ist beim Öffnen vorausgewählt und nutzt den konfigurierten HA-Konversationsagenten über die Home-Assistant-API. Der Agent entscheidet anhand seiner eigenen Werkzeuge, wann HA-MCP aufgerufen wird. Die Option `ha_mcp_agent` bezeichnet seine Entitäts-ID. Home Assistant liefert die fertige Antwort zurück.
+
+Wähle „Ollama direkt“, um im selben Verlauf ein lokales Modell auszuwählen. Dieser Modus zeigt den Antworttext laufend an. Nach Abschluss zeigt ChatHA Eingabe- und Ausgabetokens sowie die Generierungsgeschwindigkeit. HA-Werkzeuge stehen im Modus HA-MCP bereit. Das Ausgabelimit für direkte Ollama-Aufrufe liegt bei 4.096 Tokens.

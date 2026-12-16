@@ -6,3 +6,9 @@ __pycache__/
 *.pyc
 .venv/
 .claude/settings.local.json
+
+# Lokale ChatHA-Daten
+users.json
+options.json
+ki_chat.*
+history/
