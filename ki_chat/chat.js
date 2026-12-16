@@ -103,7 +103,8 @@ select{max-width:100%;color:var(--dim);background:var(--base);padding:4px 8px}
 footer{flex-direction:column;padding:8px 20px max(12px,env(safe-area-inset-bottom));gap:7px}
 .composer{align-items:flex-end;gap:8px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:16px;padding:10px 11px 10px 15px;box-shadow:0 3px 14px #0000000a}
 .composer:focus-within{border-color:var(--teal)}
-textarea{flex:1;font-size:15px;resize:vertical;min-height:34px;max-height:32vh;outline:none!important;padding:5px 0}
+textarea{flex:1;font-size:15px;resize:none;min-height:34px;max-height:32vh;overflow-y:auto;outline:none!important;padding:5px 0}
+.meta{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}.meta small{margin:0}.meta button,.stop{font-size:12px;padding:2px 8px;color:var(--dim);border:1px solid var(--line)}.stop{margin-top:10px}.calls{margin-top:8px;font-size:12px;color:var(--dim)}.calls summary{justify-content:flex-start;width:fit-content}.calls div{white-space:pre-line;padding:4px 8px;border-left:2px solid var(--line);margin-top:4px}.stop:hover{color:#d25550}article a{color:var(--teal);text-decoration:underline}
 #send{background:var(--teal);color:white;border-radius:10px;width:34px;height:34px}
 #send:hover{background:#096e65}
 #send ha-icon{--mdc-icon-size:20px}
@@ -125,7 +126,7 @@ footer small{text-align:center;font-size:11px}
 <div id="body"></div><div id="info" role="status"></div>
 <footer><div class="composer"><textarea rows="2" maxlength="24000" placeholder="Nachricht schreiben …" aria-label="Nachricht"></textarea>
 <button id="send" class="icon" title="Senden" aria-label="Senden"><ha-icon icon="mdi:arrow-up"></ha-icon></button></div>
-<div class="choices"><select id="mode" aria-label="Chatmodus"><option value="ha">HA-MCP</option><option value="ollama">Ollama direkt</option></select>
+<div class="choices"><select id="mode" aria-label="Chatmodus"><option value="ha">HA-MCP</option><option value="ollama">Ollama direkt</option><option value="tools">Ollama + HA-Werkzeuge</option></select>
 <select id="ollama" aria-label="Ollama-Modell" hidden></select></div></footer></section></main>
 `
     const $=this.$=s=>this.shadowRoot.querySelector(s)
@@ -145,9 +146,15 @@ footer small{text-align:center;font-size:11px}
       const text=$('textarea').value.trim()
       if(text&&!this.busy)this.request('send',{text,model:$('#ollama').value,mode:$('#mode').value})
     }
+    $('textarea').oninput=()=>this.resize()
     $('textarea').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!mobile()){e.preventDefault();$('#send').click()}}
   }
 
+  resize(){
+    const field=this.$('textarea')
+    field.style.height='auto'
+    field.style.height=field.scrollHeight+'px'
+  }
   async pollModels(){
     clearTimeout(this.modelTimer)
     if(!this.isConnected||document.hidden||this.polling)return
@@ -231,10 +238,10 @@ footer small{text-align:center;font-size:11px}
     const preferred=this.selectedModel||chat?.model
     const id=models.includes(preferred)?preferred:models.find(name=>name==='qwen4:35b-a3b')||models[0]||''
     select.value=id
-    const direct=$('#mode').value==='ollama'
+    const direct=$('#mode').value!=='ha', tools=$('#mode').value==='tools'
     const available=direct?!!id&&this.h.connected:true
     select.hidden=!direct
-    let state='ready', label=direct?'Ollama bereit':'HA-Agent ausgewählt'
+    let state='ready', label=tools?'Ollama + HA bereit':direct?'Ollama bereit':'HA-Agent ausgewählt'
     if(this.otherRequest||this.pending?.has(this.key)||this.sentAt!=null){state='waiting';label='Anfrage läuft'}
     else if(!available){state='error';label='Ollama nicht verfügbar'}
     else if(this.sendFailed||failedTurn(last)){state='error';label='Antwort fehlt'}
@@ -242,7 +249,7 @@ footer small{text-align:center;font-size:11px}
     const name=direct?id||'Ollama':'HA-MCP'
     if(this.sentAt==null){
       if(this.pending?.has(this.key)){
-        this.waitingSince=Date.parse(chat.updated)
+        this.waitingSince=Date.parse(chat?.updated)||Date.now()
         if(!this.waitTimer)this.waitTimer=setInterval(()=>this.updateAgent(),1000)
         $('#elapsed').textContent=Math.max(0,Math.floor((Date.now()-this.waitingSince)/1000))+' s'
       }else{
@@ -287,7 +294,7 @@ footer small{text-align:center;font-size:11px}
       $('#usage').textContent=Math.ceil(data.used/1024)+' / '+data.limit/1024+' KiB'
       this.loaded=true
       this.chats=data.chats
-      if(['send','delete'].includes(op))field.value=''
+      if(['send','delete'].includes(op)){field.value='';this.resize()}
       $('#info').textContent=''
       this.busy=false
       if(op==='list'&&this.key&&data.active===this.key&&this.chats[this.key]&&
@@ -327,13 +334,14 @@ footer small{text-align:center;font-size:11px}
       note.textContent=this.otherRequest?'Verlauf wird geladen …':this.loaded?'Noch keine Chats':'Lade Verlauf …'
       box.append(note)
     }
-    for(const [id,c] of Object.entries(this.chats).sort((a,b)=>b[1].updated.localeCompare(a[1].updated))){
+    for(const [id,c] of Object.entries(this.chats).sort((a,b)=>(b[1].updated||'').localeCompare(a[1].updated||''))){
       if(![c.title,...c.turns.flatMap(t=>[t.question,t.answer])].join(' ').toLowerCase().includes(q))continue
       const btn=document.createElement('button')
       btn.className='name'+(this.key===id?' selected':'')
       btn.textContent=btn.title=c.title
       const d=document.createElement('small')
-      d.textContent=new Date(c.updated).toLocaleDateString('de-DE')+' · '+c.turns.length+(c.turns.length===1?' Frage':' Fragen')
+      const date=new Date(c.updated||NaN)
+      d.textContent=(isNaN(date)?'':date.toLocaleDateString('de-DE')+' · ')+c.turns.length+(c.turns.length===1?' Frage':' Fragen')
       if(this.pending?.has(id))d.textContent='Anfrage läuft …'
       btn.append(d);btn.onclick=()=>this.open(id);box.append(btn)
     }
@@ -347,6 +355,7 @@ footer small{text-align:center;font-size:11px}
     }
     this.key=id
     $('textarea').value=this.drafts[id]||''
+    this.resize()
     if(matchMedia('(max-width:760px)').matches)$('aside').hidden=true
     this.list()
     $('#models').open=false
@@ -368,12 +377,22 @@ footer small{text-align:center;font-size:11px}
       const a=document.createElement('article')
       a.innerHTML='<div class="q"></div><small></small>'
       a.firstChild.textContent=t.question
-      a.lastChild.textContent=t.mode==='ha'?'HA-MCP · '+t.model.replace(/^conversation\./,''):t.model||c.agent||'Home Assistant'
+      a.lastChild.textContent=t.mode==='ha'?'HA-MCP · '+t.model.replace(/^conversation\./,''):t.mode==='tools'?t.model+' · HA-Werkzeuge':t.model||c.agent||'Home Assistant'
       if(this.pending?.has(id)&&t===c.turns.at(-1)){
         this.streamBox=document.createElement('div')
         this.streamBox.className='stream'
         this.streamBox.textContent=this.streamText||'Warte auf Antwort …'
         a.append(this.streamBox)
+        if(t.mode==='ollama'||t.mode==='tools'){
+          const stop=document.createElement('button')
+          stop.className='stop';stop.textContent='Antwort stoppen'
+          stop.onclick=async()=>{
+            stop.disabled=true
+            try{const d=await fetchJSON('chat',{op:'cancel',chat:id});if(d.code)throw d}
+            catch(e){$('#info').textContent=e.message||String(e);stop.disabled=false}
+          }
+          a.append(stop)
+        }
       }else if(failedTurn(t)){
         const error=document.createElement('div')
         error.className='failure'
@@ -398,6 +417,11 @@ footer small{text-align:center;font-size:11px}
         }
       }else{
         this.format(a,t.answer)
+        const meta=document.createElement('div'),copy=document.createElement('button')
+        meta.className='meta';copy.textContent='Kopieren'
+        copy.onclick=async()=>{try{await navigator.clipboard.writeText(t.answer);copy.textContent='Kopiert'}catch{prompt('Antwort manuell kopieren',t.answer)}}
+        meta.append(copy);a.append(meta)
+        if(t.stopped){const note=document.createElement('small');note.textContent='Gestoppt';meta.append(note)}
         if(t.tokens){
           const stats=document.createElement('small')
           stats.className='tokens'
@@ -407,8 +431,15 @@ footer small{text-align:center;font-size:11px}
           if(duration>0)stats.textContent+=' · '+f(output/(duration/1e9))+' Tokens/s'
           if(t.ha_used)stats.textContent+=' · HA-MCP'
           if(t.truncated)stats.textContent+=' · Ausgabelimit erreicht'
-          a.append(stats)
+          meta.append(stats)
         }
+      }
+      if(t.tools?.length&&!(this.pending?.has(id)&&t===c.turns.at(-1))){
+        const calls=document.createElement('details'),sum=document.createElement('summary'),list=document.createElement('div')
+        calls.className='calls'
+        sum.textContent=t.tools.length+(t.tools.length===1?' Werkzeugaufruf':' Werkzeugaufrufe')
+        list.textContent=t.tools.join('\n')
+        calls.append(sum,list);a.append(calls)
       }
       box.append(a)
     }
@@ -457,8 +488,12 @@ footer small{text-align:center;font-size:11px}
         b.textContent='Kopieren'
         b.onclick=async()=>{try{await navigator.clipboard.writeText(code);b.textContent='Kopiert'}catch{prompt('Code manuell kopieren',code)}}
         pre.append(b,code);a.append(pre)
-      }else for(const str of part.split(/(\*\*[^*]+\*\*|\x60[^\x60]+\x60|^#{1,6} .+$)/gm)){
-        if(str.startsWith('**')||str.startsWith(tick)||/^#+ /.test(str)){
+      }else for(const str of part.split(/(\*\*[^*]+\*\*|\x60[^\x60]+\x60|^#{1,6} .+$|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/gm)){
+        const link=/^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(str)||(/^https?:\/\/\S+$/.test(str)&&[str,str,str])
+        if(link){
+          const el=document.createElement('a')
+          el.href=link[2];el.textContent=link[1];el.target='_blank';el.rel='noopener noreferrer';a.append(el)
+        }else if(str.startsWith('**')||str.startsWith(tick)||/^#+ /.test(str)){
           const el=document.createElement(str.startsWith(tick)?'code':'strong')
           el.textContent=str.replace(/^#+ |^\*\*|\*\*$|^\x60|\x60$/g,'');a.append(el)
         }else a.append(str)

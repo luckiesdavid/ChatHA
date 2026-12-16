@@ -1,5 +1,6 @@
 """Private Home Assistant ingress app. No Core imports or public listener on the host."""
 import signal
+import socket
 import resource
 import shutil
 import ipaddress
@@ -10,6 +11,8 @@ import os
 import re
 import threading
 import time
+import urllib.parse
+from datetime import timedelta
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -33,10 +36,24 @@ CACHE = {}
 MODEL_LOCK = threading.Lock()
 LAST = {}
 SLOTS = threading.BoundedSemaphore(5)
+CONNS = {}
+STATE_LOCK = threading.Lock()
+MAX_ROUNDS = 8
+ACTION_DOMAINS = frozenset((
+    "light", "switch", "fan", "cover", "climate", "media_player", "scene", "script", "automation",
+    "input_boolean", "input_number", "input_select", "input_button", "input_text", "button",
+    "number", "select", "vacuum", "humidifier", "water_heater", "siren", "valve", "timer", "counter"))
+ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 
 
 class Limit(Exception):
     pass
+
+
+class Cancelled(Exception):
+    def __init__(self, partial):
+        super().__init__("cancelled")
+        self.partial = partial
 
 
 def encode(obj):
@@ -89,7 +106,7 @@ def load(uid):
 
 
 def restrict():
-    resource.setrlimit(resource.RLIMIT_AS, (192*MIB, 192*MIB))
+    resource.setrlimit(resource.RLIMIT_AS, (256*MIB, 256*MIB))
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_USER, MAX_USER))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_NOFILE, (128, 128))
@@ -139,10 +156,10 @@ def setup():
         os.setgroups([])
         os.setgid(10001)
         os.setuid(10001)
-    print("Limits: 192 MiB address space, 4 MiB histories, uid", os.getuid())
+    print("Limits: 256 MiB address space, 4 MiB histories, uid", os.getuid())
 
 
-def api(path, body=None, timeout=15):
+def api(path, body=None, timeout=15, maximum=512*1024):
     conn = http.client.HTTPConnection("supervisor", timeout=timeout)
     try:
         headers = {"Authorization": "Bearer " + os.environ["SUPERVISOR_TOKEN"],
@@ -152,7 +169,7 @@ def api(path, body=None, timeout=15):
         res = conn.getresponse()
         if res.status != 200:
             raise OSError("Core HTTP " + str(res.status))
-        return json.loads(bounded(res, 512*1024))
+        return json.loads(bounded(res, maximum))
     finally:
         conn.close()
 
@@ -231,26 +248,215 @@ def messages_for(chat, question):
             *history, {"role": "user", "content": question}]
 
 
+def local_now():
+    """Local time of the HA instance; falls back to UTC."""
+    with STATE_LOCK:
+        if time.monotonic() >= CACHE.get("tz_expiry", 0):
+            try:
+                CACHE["tz"] = str(api("config", maximum=262144).get("time_zone") or "")
+                CACHE["tz_expiry"] = time.monotonic() + 3600
+            except Exception:
+                CACHE["tz_expiry"] = time.monotonic() + 300
+        name = CACHE.get("tz")
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(name)).strftime("%Y-%m-%d %H:%M (%A) ") + name
+    except Exception:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M (%A) UTC")
+
+
+def with_time(messages, extra=""):
+    system = messages[0]["content"] + extra + " Current local time: " + local_now() + "."
+    return [{"role": "system", "content": system}, *messages[1:]]
+
+
+def actions_allowed():
+    return OPTIONS.get("ha_tool_actions", True) is not False
+
+
+def tool_specs():
+    def fn(name, description, props, required):
+        return {"type": "function", "function": {"name": name, "description": description, "parameters": {
+            "type": "object", "properties": props, "required": required}}}
+    text = {"type": "string"}
+    specs = [
+        fn("search_entities", "Find Home Assistant entities by words in their entity ID or friendly name. "
+           "Returns entity_id, name, state and unit. Use this first when you do not know the exact entity_id.",
+           {"query": dict(text, description="Search words, e.g. 'wohnzimmer licht'. May be empty when domain is set."),
+            "domain": dict(text, description="Optional domain filter, e.g. light, sensor, switch, climate.")},
+           ["query"]),
+        fn("get_state", "Read the current state and all attributes of one entity.",
+           {"entity_id": dict(text, description="Exact entity_id, e.g. sensor.living_room_temperature.")},
+           ["entity_id"]),
+        fn("get_history", "Read the recorded state history of one entity for the last hours. "
+           "Returns sampled points plus first, last, min and max for numeric states.",
+           {"entity_id": text, "hours": {"type": "number", "description": "1 to 168, default 24."}},
+           ["entity_id"]),
+    ]
+    if actions_allowed():
+        specs.append(fn(
+            "call_service", "Perform a Home Assistant action on entities, e.g. light.turn_on. Only call it when the user "
+            "clearly asked for this action. Allowed domains: " + ", ".join(sorted(ACTION_DOMAINS)) + ".",
+            {"domain": text, "service": dict(text, description="e.g. turn_on, turn_off, toggle, set_temperature."),
+             "entity_id": dict(text, description="One entity_id of the same domain, or several separated by commas."),
+             "data": {"type": "object", "description": "Optional extra service data, e.g. {\"brightness_pct\": 50}."}},
+            ["domain", "service", "entity_id"]))
+    return specs
+
+
+def compact_states():
+    with STATE_LOCK:
+        if time.monotonic() >= CACHE.get("states_expiry", 0):
+            rows = api("states", maximum=6 * MIB)
+            CACHE["states"] = [(row["entity_id"], str(row.get("attributes", {}).get("friendly_name") or "")[:120],
+                                str(row.get("state"))[:120],
+                                str(row.get("attributes", {}).get("unit_of_measurement") or "")[:20])
+                               for row in rows if isinstance(row, dict) and ENTITY.fullmatch(str(row.get("entity_id")))]
+            CACHE["states_expiry"] = time.monotonic() + 5
+        return CACHE["states"]
+
+
+def entity_arg(value):
+    value = str(value or "").strip().lower()
+    if not ENTITY.fullmatch(value):
+        raise ValueError("Invalid entity_id: " + value[:80])
+    return value
+
+
+def tool_search(args):
+    words = str(args.get("query") or "").casefold().split()[:8]
+    domain = str(args.get("domain") or "").strip().lower()
+    hits = []
+    for entity_id, name, state, unit in compact_states():
+        if domain and not entity_id.startswith(domain + "."):
+            continue
+        haystack = (entity_id + " " + name).casefold().replace("_", " ")
+        if all(word in haystack or word in entity_id for word in words):
+            hits.append({"entity_id": entity_id, "name": name, "state": state, **({"unit": unit} if unit else {})})
+    if not words and not domain:
+        return {"error": "Give search words or a domain."}
+    return {"count": len(hits), "entities": hits[:30], **({"note": "Only the first 30 shown. Refine the search."}
+                                                         if len(hits) > 30 else {})}
+
+
+def tool_state(args):
+    entity_id = entity_arg(args.get("entity_id"))
+    row = api("states/" + entity_id, maximum=256 * 1024)
+    return {"entity_id": entity_id, "state": row.get("state"), "attributes": row.get("attributes"),
+            "last_changed": row.get("last_changed")}
+
+
+def tool_history(args):
+    entity_id = entity_arg(args.get("entity_id"))
+    try:
+        hours = max(1.0, min(168.0, float(args.get("hours") or 24)))
+    except (TypeError, ValueError):
+        hours = 24.0
+    start = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    path = ("history/period/" + urllib.parse.quote(start, safe="") + "?filter_entity_id=" + entity_id
+            + "&minimal_response&no_attributes")
+    rows = (api(path, timeout=30, maximum=4 * MIB) or [[]])[0]
+    points = [{"state": r.get("state"), "time": r.get("last_changed") or r.get("last_updated")} for r in rows]
+    result = {"entity_id": entity_id, "hours": hours, "count": len(points)}
+    numbers = []
+    for point in points:
+        try:
+            numbers.append(float(point["state"]))
+        except (TypeError, ValueError):
+            pass
+    if numbers:
+        result.update(first=numbers[0], last=numbers[-1], min=min(numbers), max=max(numbers))
+    step = max(1, len(points) // 60)
+    result["points"] = points[::step][-60:]
+    return result
+
+
+def tool_service(args):
+    if not actions_allowed():
+        return {"error": "Actions are disabled in the ChatHA configuration."}
+    domain = str(args.get("domain") or "").strip().lower()
+    service = str(args.get("service") or "").strip().lower()
+    if domain not in ACTION_DOMAINS:
+        return {"error": "Domain not allowed: " + domain[:40]}
+    if not re.fullmatch("[a-z0-9_]{1,64}", service):
+        return {"error": "Invalid service"}
+    raw = args.get("entity_id")
+    ids = [entity_arg(v) for v in (raw if isinstance(raw, list) else str(raw or "").split(","))[:10] if str(v).strip()]
+    if not ids or any(not i.startswith(domain + ".") for i in ids):
+        return {"error": "entity_id must belong to the domain " + domain}
+    data = args.get("data") or {}
+    if isinstance(data, str):
+        data = json.loads(data or "{}")
+    if not isinstance(data, dict) or len(encode(data)) > 2048:
+        return {"error": "data must be a small JSON object"}
+    data = {k: v for k, v in data.items() if k not in ("entity_id", "device_id", "area_id")}
+    changed = api("services/" + domain + "/" + service, {**data, "entity_id": ids}, OPTIONS["timeout"], 1 * MIB)
+    with STATE_LOCK:
+        CACHE["states_expiry"] = 0
+    return {"done": True, "changed": [{"entity_id": r.get("entity_id"), "state": r.get("state")}
+                                      for r in (changed if isinstance(changed, list) else [])][:20]}
+
+
+TOOLS = {"search_entities": tool_search, "get_state": tool_state,
+         "get_history": tool_history, "call_service": tool_service}
+
+
+def describe(name, args):
+    if name == "search_entities":
+        return "Suche: " + " ".join(filter(None, [str(args.get("domain") or ""), str(args.get("query") or "")]))
+    if name == "get_state":
+        return "Zustand: " + str(args.get("entity_id"))
+    if name == "get_history":
+        return "Verlauf: " + str(args.get("entity_id")) + " (" + str(args.get("hours") or 24) + " h)"
+    if name == "call_service":
+        return "Aktion: " + str(args.get("domain")) + "." + str(args.get("service")) + " → " + str(args.get("entity_id"))
+    return "Unbekannt: " + str(name)
+
+
+def run_tool(name, args):
+    try:
+        if name not in TOOLS or (name == "call_service" and not actions_allowed()):
+            result = {"error": "Unknown tool " + str(name)[:40]}
+        else:
+            result = TOOLS[name](args)
+    except OSError as exc:
+        result = {"error": "Home Assistant: " + (str(exc) if "Core HTTP" in str(exc) else "nicht erreichbar")}
+    except (ValueError, KeyError, TypeError, Limit, http.client.HTTPException) as exc:
+        result = {"error": str(exc)[:200] or type(exc).__name__}
+    text = json.dumps(result, ensure_ascii=False, default=str)
+    if len(text) > 8000:
+        text = text[:8000] + " …(gekürzt)"
+    return text
+
+
 def publish(job, **fields):
     with LOCK:
         job.update(fields)
         job["sequence"] += 1
 
 
-def ollama_pass(job, model, messages, deadline):
+def ollama_pass(job, model, messages, deadline, conn_key, tools=None):
     timeout = deadline - time.monotonic()
     if timeout <= 0:
         raise TimeoutError()
     conn = http.client.HTTPConnection(OPTIONS["ollama_host"], OPTIONS["ollama_port"], timeout=timeout)
     body = {"model": model, "messages": messages, "stream": True,
             "options": {"num_predict": 4096}}
-    answer, size = [], 0
+    if tools:
+        body["tools"] = tools
+    answer, size, thinking, calls = [], 0, False, []
+    with LOCK:
+        if job.get("cancel"):
+            raise Cancelled("")
+        CONNS[conn_key] = conn
     try:
         conn.request("POST", "/api/chat", encode(body), {"Content-Type": "application/json"})
         res = conn.getresponse()
         if res.status != 200:
             raise Limit(f"Ollama meldet HTTP {res.status}. Prüfe, ob das Modell den gewählten Modus unterstützt.")
         for _ in range(50000):
+            if job.get("cancel"):
+                raise Cancelled("".join(answer))
             if time.monotonic() >= deadline:
                 raise TimeoutError()
             line = res.readline(128 * 1024 + 1)
@@ -263,27 +469,99 @@ def ollama_pass(job, model, messages, deadline):
                 raise Limit("Ollama hat die Anfrage abgebrochen. Prüfe Modell und Kontextlänge.")
             message = chunk.get("message", {})
             delta = message.get("content") or ""
+            if message.get("thinking") and not answer and not thinking:
+                thinking = True
+                publish(job, phase="Modell denkt nach …")
             size += len(encode(delta)) - 2
             if size > MAX_REPLY - 2:
                 raise Limit("Antwort größer als 64 KiB. Bitte die Frage eingrenzen.")
             if delta:
                 answer.append(delta)
                 publish(job, text="".join(answer))
+            if isinstance(message.get("tool_calls"), list):
+                calls.extend(c for c in message["tool_calls"] if isinstance(c, dict))
             if chunk.get("done"):
                 metrics = {key: max(0, min(10**12, int(chunk.get(key) or 0)))
                            for key in ("prompt_eval_count", "eval_count", "eval_duration")}
-                return "".join(answer), metrics, chunk.get("done_reason") == "length"
+                return "".join(answer), metrics, chunk.get("done_reason") == "length", calls
         raise OSError("Unfinished Ollama stream")
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        if job.get("cancel"):
+            raise Cancelled("".join(answer)) from exc
+        raise
     finally:
+        with LOCK:
+            CONNS.pop(conn_key, None)
         conn.close()
 
 
-def direct_response(job, model, messages):
+def direct_response(job, model, messages, conn_key):
     deadline = time.monotonic() + OPTIONS["timeout"]
-    answer, metrics, truncated = ollama_pass(job, model, messages, deadline)
+    try:
+        answer, metrics, truncated, _ = ollama_pass(job, model, with_time(messages), deadline, conn_key)
+    except Cancelled as exc:
+        if not usable_answer(exc.partial):
+            raise Limit("Antwort gestoppt, bevor Text kam.") from None
+        return {"answer": exc.partial, "stopped": True}
     if not usable_answer(answer):
         raise Limit("Ollama hat keinen Antworttext geliefert.")
     return {"answer": answer, "tokens": metrics, "truncated": truncated}
+
+
+TOOL_PROMPT = (
+    " You control Home Assistant only through the given tools. Use them for every question about current or past "
+    "device states, sensors or energy values, and never guess values. Search for entities when you do not know the "
+    "exact entity_id. Perform actions only when the user asked for them, and afterwards say exactly what you did. "
+    "If a tool returns an error, say so instead of claiming success.")
+
+
+def tools_response(job, model, messages, conn_key):
+    deadline = time.monotonic() + OPTIONS["timeout"]
+    messages = with_time(messages, TOOL_PROMPT)
+    totals = dict.fromkeys(("prompt_eval_count", "eval_count", "eval_duration"), 0)
+    used = []
+    specs = tool_specs()
+    try:
+        for _ in range(MAX_ROUNDS):
+            text, metrics, truncated, calls = ollama_pass(job, model, messages, deadline, conn_key, specs)
+            for key in totals:
+                totals[key] += metrics[key]
+            if not calls:
+                if not usable_answer(text):
+                    raise Limit("Ollama hat keinen Antworttext geliefert.")
+                return {"answer": text, "tokens": totals, "truncated": truncated, "tools": used}
+            messages.append({"role": "assistant", "content": text, "tool_calls": calls})
+            for index, call in enumerate(calls):
+                function = call.get("function") or {}
+                name, args = str(function.get("name") or ""), function.get("arguments") or {}
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except ValueError:
+                        args = {}
+                if not isinstance(args, dict):
+                    args = {}
+                if job.get("cancel"):
+                    raise Cancelled("")
+                if index >= 5:
+                    result = json.dumps({"error": "Skipped: at most 5 tool calls per step."})
+                else:
+                    label = describe(name, args)[:200]
+                    publish(job, text="", phase=label + " …")
+                    result = run_tool(name, args)
+                    used.append(label + (" ✗" if result.startswith('{"error"') else ""))
+                messages.append({"role": "tool", "tool_name": name, "content": result})
+            publish(job, phase="Ollama wertet aus …")
+        raise Limit("Zu viele Werkzeugschritte. Bitte die Frage eingrenzen.")
+    except Cancelled as exc:
+        if usable_answer(exc.partial) and not used:
+            return {"answer": exc.partial, "stopped": True, "tokens": totals}
+        error = Limit("Antwort gestoppt." + (" Ausgeführte Werkzeuge siehe unten." if used else ""))
+        error.tools = used
+        raise error from None
+    except Exception as exc:
+        exc.tools = used
+        raise
 
 
 def ha_agent_response(agent, messages):
@@ -309,20 +587,23 @@ def ha_agent_response(agent, messages):
 
 
 def ha_agent():
-    return OPTIONS.get("ha_mcp_agent", "conversation.qwen4_35b_a3b_2")
+    return OPTIONS.get("ha_mcp_agent") or "conversation.home_assistant"
 
 
 def respond(uid, key, turn_id, model, messages, mode, job):
     try:
         if mode == "ha":
             outcome = ha_agent_response(model, messages)
+        elif mode == "tools":
+            outcome = tools_response(job, model, messages, (uid, key))
         else:
-            outcome = direct_response(job, model, messages)
+            outcome = direct_response(job, model, messages, (uid, key))
     except Limit as exc:
-        outcome = {"error": str(exc)}
+        outcome = {"error": str(exc), **({"tools": exc.tools} if getattr(exc, "tools", None) else {})}
     except Exception as exc:
         print("Chat request failed:", type(exc).__name__)
-        outcome = {"error": "Antwort unterbrochen oder Zeitlimit erreicht."}
+        outcome = {"error": "Antwort unterbrochen oder Zeitlimit erreicht.",
+                   **({"tools": exc.tools} if getattr(exc, "tools", None) else {})}
     with LOCK:
         try:
             chats = load(uid)
@@ -332,8 +613,8 @@ def respond(uid, key, turn_id, model, messages, mode, job):
                 turn.update(outcome)
                 try:
                     write(DATA / (uid + ".json"), chats)
-                except (Limit, OSError):
-                    publish(job, phase="Verlauf konnte nicht gespeichert werden")
+                except (Limit, OSError) as exc:
+                    print("Could not save answer:", type(exc).__name__)
         finally:
             PENDING.discard((uid, key))
             JOBS.pop((uid, key), None)
@@ -342,15 +623,30 @@ def respond(uid, key, turn_id, model, messages, mode, job):
 def request(uid, msg):
     key, op = msg.get("chat", ""), msg["op"]
     text = msg.get("text", "").strip()
-    if not isinstance(key, str) or op not in ("list", "send", "rename", "delete"):
+    if not isinstance(key, str) or op not in ("list", "send", "rename", "delete", "cancel"):
         raise ValueError()
+    if op == "cancel":
+        with LOCK:
+            job = JOBS.get((uid, key))
+            if not job or job.get("mode") not in ("ollama", "tools"):
+                raise Limit("Nur laufende Ollama-Antworten lassen sich stoppen.")
+            job["cancel"] = True
+            publish(job, phase="Wird gestoppt …")
+            conn = CONNS.get((uid, key))
+            sock = conn.sock if conn else None
+        if sock:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        return {"cancelled": True}
     if op in ("send", "rename") and not 0 < len(text) <= 24000:
         raise ValueError()
     if op == "send":
         mode = msg.get("mode", "ha")
         if mode == "ha":
             model = ha_agent()
-        elif mode == "ollama":
+        elif mode in ("ollama", "tools"):
             model = msg.get("model")
             if model not in catalog()["models"]:
                 raise Limit("Wähle ein verfügbares lokales Ollama-Modell.")
@@ -387,7 +683,7 @@ def request(uid, msg):
                 if len(chat["turns"]) >= 250:
                     raise Limit("250 Fragen erreicht. Bitte einen neuen Chat öffnen.")
                 messages = messages_for(chat, text)
-                if mode == "ollama":
+                if mode != "ha":
                     chat["model"] = model
                 token = uuid4().hex
                 chat["updated"] = datetime.now(timezone.utc).isoformat()
@@ -400,7 +696,8 @@ def request(uid, msg):
             if op == "send":
                 LAST["send"] = time.monotonic()
                 PENDING.add((uid, key))
-                job = {"sequence": 0, "text": "", "phase": "HA-Agent antwortet" if mode == "ha" else "Ollama antwortet"}
+                job = {"sequence": 0, "text": "", "mode": mode,
+                       "phase": {"ha": "HA-Agent antwortet", "tools": "Ollama plant Werkzeuge …"}.get(mode, "Ollama antwortet")}
                 JOBS[uid, key] = job
                 try:
                     args = (uid, key, token, model, messages, mode, job)

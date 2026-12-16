@@ -26,4 +26,19 @@ Die interne App-ID bleibt local_ki_chat. Der Name in der Seitenleiste lautet Cha
 
 HA-MCP ist beim Öffnen vorausgewählt und nutzt den konfigurierten HA-Konversationsagenten über die Home-Assistant-API. Der Agent entscheidet anhand seiner eigenen Werkzeuge, wann HA-MCP aufgerufen wird. Die Option `ha_mcp_agent` bezeichnet seine Entitäts-ID. Home Assistant liefert die fertige Antwort zurück.
 
-Wähle „Ollama direkt“, um im selben Verlauf ein lokales Modell auszuwählen. Dieser Modus zeigt den Antworttext laufend an. Nach Abschluss zeigt ChatHA Eingabe- und Ausgabetokens sowie die Generierungsgeschwindigkeit. HA-Werkzeuge stehen im Modus HA-MCP bereit. Das Ausgabelimit für direkte Ollama-Aufrufe liegt bei 4.096 Tokens.
+Wähle „Ollama direkt“, um im selben Verlauf ein lokales Modell auszuwählen. Dieser Modus zeigt den Antworttext laufend an. Nach Abschluss zeigt ChatHA Eingabe- und Ausgabetokens sowie die Generierungsgeschwindigkeit. HA-Werkzeuge stehen im Modus HA-MCP bereit. Das Ausgabelimit für direkte Ollama-Aufrufe liegt bei 4.096 Tokens. Eine laufende Ollama-Antwort lässt sich mit „Antwort stoppen“ abbrechen. Der bis dahin erzeugte Text bleibt als gestoppte Antwort im Verlauf. Bei Modellen mit Denkphase zeigt ChatHA „Modell denkt nach …“, bis Antworttext kommt. Antworten im HA-MCP-Modus lassen sich nicht stoppen, weil Home Assistant sie selbst ausführt.
+
+Jede Antwort hat einen Knopf zum Kopieren. Links in Antworten öffnen sich in einem neuen Tab.
+
+## Modus „Ollama + HA-Werkzeuge“
+
+In diesem Modus braucht ChatHA nur Ollama. Das gewählte Modell bekommt vier Werkzeuge, und ChatHA führt sie selbst über die Home-Assistant-API aus. Ein HA-Konversationsagent oder ein MCP-Server ist nicht nötig.
+
+- `search_entities` findet Entitäten nach Namen oder Entitäts-ID.
+- `get_state` liest Zustand und Attribute einer Entität.
+- `get_history` liest den Verlauf einer Entität für bis zu 168 Stunden.
+- `call_service` führt Aktionen aus, zum Beispiel `light.turn_on`. Erlaubt sind nur diese Domänen: automation, button, climate, counter, cover, fan, humidifier, input_boolean, input_button, input_number, input_select, input_text, light, media_player, number, scene, script, select, siren, switch, timer, vacuum, valve, water_heater. Schlösser, Alarmanlagen und Systemdienste sind gesperrt. Die Entität muss zur Domäne der Aktion gehören.
+
+Mit der Option `ha_tool_actions: false` bietet ChatHA nur die drei Lesewerkzeuge an. Das Modell muss Tool-Calling unterstützen, zum Beispiel Qwen 3 oder Llama 3.1 und neuer. Ein Modell ohne Tool-Unterstützung meldet einen Ollama-Fehler.
+
+Pro Frage sind bis zu acht Werkzeugrunden mit je höchstens fünf Aufrufen möglich. Unter jeder Antwort zeigt ChatHA die ausgeführten Werkzeugaufrufe. Auch bei Fehlern oder nach dem Stoppen bleibt die Liste sichtbar, damit du prüfen kannst, was ausgeführt wurde. Das Zeitlimit `timeout` gilt für die ganze Frage einschließlich aller Werkzeugrunden. Die Uhrzeit im Prompt folgt der Zeitzone von Home Assistant.
