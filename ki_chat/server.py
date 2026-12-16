@@ -615,7 +615,7 @@ def ha_agent_response(agent, messages):
 
 
 def ha_agent():
-    return OPTIONS.get("ha_mcp_agent") or "conversation.home_assistant"
+    return OPTIONS.get("ha_mcp_agent") or "conversation.qwen4_35b_a3b_2"
 
 
 def respond(uid, key, turn_id, model, messages, mode, job):
