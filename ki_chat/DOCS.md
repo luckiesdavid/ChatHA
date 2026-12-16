@@ -32,13 +32,14 @@ Jede Antwort hat einen Knopf zum Kopieren. Links in Antworten öffnen sich in ei
 
 ## Modus „Ollama + HA-Werkzeuge“
 
-In diesem Modus braucht ChatHA nur Ollama. Das gewählte Modell bekommt vier Werkzeuge, und ChatHA führt sie selbst über die Home-Assistant-API aus. Ein HA-Konversationsagent oder ein MCP-Server ist nicht nötig.
+In diesem Modus braucht ChatHA nur Ollama. Das gewählte Modell bekommt fünf Werkzeuge, und ChatHA führt sie selbst über die Home-Assistant-API aus. Ein HA-Konversationsagent oder ein MCP-Server ist nicht nötig.
 
 - `search_entities` findet Entitäten nach Namen oder Entitäts-ID.
 - `get_state` liest Zustand und Attribute einer Entität.
 - `get_history` liest den Verlauf einer Entität für bis zu 168 Stunden.
+- `get_automation_config` liest die Konfiguration einer Automation oder eines Skripts. Bei Automationen aus Blueprints liefert es den Blueprint-Pfad und alle Eingaben, zum Beispiel welche Entitäten ein NSPanel auf welcher Seite steuert. Das klappt nur bei Automationen, die über die Oberfläche angelegt wurden. Automationen aus YAML-Paketen haben keine abrufbare Konfiguration.
 - `call_service` führt Aktionen aus, zum Beispiel `light.turn_on`. Erlaubt sind nur diese Domänen: automation, button, climate, counter, cover, fan, humidifier, input_boolean, input_button, input_number, input_select, input_text, light, media_player, number, scene, script, select, siren, switch, timer, vacuum, valve, water_heater. Schlösser, Alarmanlagen und Systemdienste sind gesperrt. Die Entität muss zur Domäne der Aktion gehören.
 
-Mit der Option `ha_tool_actions: false` bietet ChatHA nur die drei Lesewerkzeuge an. Das Modell muss Tool-Calling unterstützen, zum Beispiel Qwen 3 oder Llama 3.1 und neuer. Ein Modell ohne Tool-Unterstützung meldet einen Ollama-Fehler.
+Mit der Option `ha_tool_actions: false` bietet ChatHA nur die vier Lesewerkzeuge an. Das Modell muss Tool-Calling unterstützen, zum Beispiel Qwen 3 oder Llama 3.1 und neuer. Ein Modell ohne Tool-Unterstützung meldet einen Ollama-Fehler.
 
 Pro Frage sind bis zu acht Werkzeugrunden mit je höchstens fünf Aufrufen möglich. Unter jeder Antwort zeigt ChatHA die ausgeführten Werkzeugaufrufe. Auch bei Fehlern oder nach dem Stoppen bleibt die Liste sichtbar, damit du prüfen kannst, was ausgeführt wurde. Das Zeitlimit `timeout` gilt für die ganze Frage einschließlich aller Werkzeugrunden. Die Uhrzeit im Prompt folgt der Zeitzone von Home Assistant.

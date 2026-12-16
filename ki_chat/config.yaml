@@ -1,6 +1,6 @@
 name: ChatHA
 slug: ki_chat
-version: "2.5.0"
+version: "2.5.1"
 description: Privater Chat mit Ollama, eigenen HA-Werkzeugen und HA-Konversationsagenten
 arch:
   - amd64

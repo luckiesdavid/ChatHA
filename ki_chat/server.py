@@ -292,6 +292,10 @@ def tool_specs():
            "Returns sampled points plus first, last, min and max for numeric states.",
            {"entity_id": text, "hours": {"type": "number", "description": "1 to 168, default 24."}},
            ["entity_id"]),
+        fn("get_automation_config", "Read the configuration of an automation or script, including blueprint inputs. "
+           "Use it to find out which entities a blueprint-based automation (e.g. an NSPanel) controls or shows.",
+           {"entity_id": dict(text, description="automation.* or script.* entity_id.")},
+           ["entity_id"]),
     ]
     if actions_allowed():
         specs.append(fn(
@@ -371,6 +375,27 @@ def tool_history(args):
     return result
 
 
+def tool_config(args):
+    entity_id = entity_arg(args.get("entity_id"))
+    domain, object_id = entity_id.split(".", 1)
+    if domain not in ("automation", "script"):
+        return {"error": "Only automation.* or script.* entities have a readable configuration."}
+    if domain == "automation":
+        config_id = str((api("states/" + entity_id, maximum=256 * 1024).get("attributes") or {}).get("id") or "")
+        if not re.fullmatch("[A-Za-z0-9_-]{1,64}", config_id):
+            return {"error": "This automation has no editable configuration (e.g. defined in YAML packages)."}
+    else:
+        config_id = object_id
+    config = api("config/" + domain + "/config/" + urllib.parse.quote(config_id, safe=""), maximum=2 * MIB)
+    if not isinstance(config, dict):
+        return {"error": "Unexpected configuration format"}
+    blueprint = config.get("use_blueprint")
+    if isinstance(blueprint, dict):
+        return {"entity_id": entity_id, "alias": config.get("alias"), "blueprint": blueprint.get("path"),
+                "input": blueprint.get("input")}
+    return {"entity_id": entity_id, **config}
+
+
 def tool_service(args):
     if not actions_allowed():
         return {"error": "Actions are disabled in the ChatHA configuration."}
@@ -397,8 +422,8 @@ def tool_service(args):
                                       for r in (changed if isinstance(changed, list) else [])][:20]}
 
 
-TOOLS = {"search_entities": tool_search, "get_state": tool_state,
-         "get_history": tool_history, "call_service": tool_service}
+TOOLS = {"search_entities": tool_search, "get_state": tool_state, "get_history": tool_history,
+         "get_automation_config": tool_config, "call_service": tool_service}
 
 
 def describe(name, args):
@@ -408,6 +433,8 @@ def describe(name, args):
         return "Zustand: " + str(args.get("entity_id"))
     if name == "get_history":
         return "Verlauf: " + str(args.get("entity_id")) + " (" + str(args.get("hours") or 24) + " h)"
+    if name == "get_automation_config":
+        return "Konfiguration: " + str(args.get("entity_id"))
     if name == "call_service":
         return "Aktion: " + str(args.get("domain")) + "." + str(args.get("service")) + " → " + str(args.get("entity_id"))
     return "Unbekannt: " + str(name)
@@ -423,9 +450,10 @@ def run_tool(name, args):
         result = {"error": "Home Assistant: " + (str(exc) if "Core HTTP" in str(exc) else "nicht erreichbar")}
     except (ValueError, KeyError, TypeError, Limit, http.client.HTTPException) as exc:
         result = {"error": str(exc)[:200] or type(exc).__name__}
-    text = json.dumps(result, ensure_ascii=False, default=str)
-    if len(text) > 8000:
-        text = text[:8000] + " …(gekürzt)"
+    text = json.dumps(result, ensure_ascii=False, default=str, separators=(",", ":"))
+    cap = 16000 if name == "get_automation_config" else 8000
+    if len(text) > cap:
+        text = text[:cap] + " …(gekürzt)"
     return text
 
 

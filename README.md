@@ -4,7 +4,7 @@ ChatHA ist eine eigenständige Home-Assistant-App für den Chat mit lokalen Olla
 
 | Modus | Was passiert | Braucht |
 | --- | --- | --- |
-| **Ollama + HA-Werkzeuge** | Das Modell liest Sensoren, Verläufe und Zustände und schaltet Geräte. ChatHA führt die Werkzeuge selbst über die HA-API aus. | Nur Ollama mit einem Modell, das Tool-Calling kann |
+| **Ollama + HA-Werkzeuge** | Das Modell liest Sensoren, Verläufe, Zustände und Automationskonfigurationen (z. B. Blueprint-Eingaben) und schaltet Geräte. ChatHA führt die Werkzeuge selbst über die HA-API aus. | Nur Ollama mit einem Modell, das Tool-Calling kann |
 | **Ollama direkt** | Reiner Chat mit einem lokalen Modell ohne Zugriff auf Home Assistant | Nur Ollama |
 | **HA-MCP** | Die Frage geht an einen Konversationsagenten in Home Assistant, der seine eigenen Werkzeuge nutzt | Einen eingerichteten HA-Konversationsagenten |
 
