@@ -16,7 +16,7 @@ Die Optionen `ollama_host` und `ollama_port` bestimmen den Server für Modelllis
 
 ## Ressourcen
 
-Der Prozess begrenzt seinen virtuellen Adressraum auf 192 MiB und senkt seine CPU-Priorität. Es gibt höchstens fünf gleichzeitige HTTP-Verbindungen in Bearbeitung und zwei gleichzeitige Agentenaufrufe. Zwischen zwei neuen Aufrufen liegen mindestens drei Sekunden. Die Modellliste wird höchstens alle 30 Sekunden abgefragt und der Modellstatus höchstens alle zehn Sekunden. Ein zeitüberschrittener Aufruf kann in Home Assistant noch weiterlaufen.
+Der Prozess begrenzt seinen virtuellen Adressraum auf 256 MiB und senkt seine CPU-Priorität. Es gibt höchstens fünf gleichzeitige HTTP-Verbindungen in Bearbeitung und zwei gleichzeitige Agentenaufrufe. Zwischen zwei neuen Aufrufen liegen mindestens drei Sekunden. Die Modellliste wird höchstens alle 30 Sekunden abgefragt und der Modellstatus höchstens alle zehn Sekunden. Ein zeitüberschrittener Aufruf kann in Home Assistant noch weiterlaufen.
 
 Die Verlaufsdateien in /data/history sind auf je 2 MiB und zusammen 4 MiB begrenzt. Ein atomarer Schreibvorgang braucht zusätzlich höchstens 2 MiB. Bei weniger als 1 GiB freiem Speicher werden Schreibzugriffe abgelehnt. Die Grenzen gelten für die Chatdaten, nicht für Container-Images, Sicherungen oder Protokolle von Home Assistant. Löschen erfolgt nur auf Anforderung. Die App akzeptiert bis zu 200 Chats je Konto, 250 Fragen pro Chat, 24.000 Zeichen pro Frage und 64 KiB pro gespeicherter Antwort. Bei Überschreitung bleibt der alte Verlauf erhalten.
 
@@ -24,9 +24,9 @@ Die interne App-ID bleibt local_ki_chat. Der Name in der Seitenleiste lautet Cha
 
 ## Chatmodus
 
-HA-MCP ist beim Öffnen vorausgewählt und nutzt den konfigurierten HA-Konversationsagenten über die Home-Assistant-API. Der Agent entscheidet anhand seiner eigenen Werkzeuge, wann HA-MCP aufgerufen wird. Die Option `ha_mcp_agent` bezeichnet seine Entitäts-ID. Home Assistant liefert die fertige Antwort zurück.
+„Ollama + HA-Werkzeuge“ ist beim Öffnen vorausgewählt. HA-MCP nutzt den konfigurierten HA-Konversationsagenten über die Home-Assistant-API. Der Agent entscheidet anhand seiner eigenen Werkzeuge, wann HA-MCP aufgerufen wird. Die Option `ha_mcp_agent` bezeichnet seine Entitäts-ID. Home Assistant liefert die fertige Antwort zurück.
 
-Wähle „Ollama direkt“, um im selben Verlauf ein lokales Modell auszuwählen. Dieser Modus zeigt den Antworttext laufend an. Nach Abschluss zeigt ChatHA Eingabe- und Ausgabetokens sowie die Generierungsgeschwindigkeit. HA-Werkzeuge stehen im Modus HA-MCP bereit. Das Ausgabelimit für direkte Ollama-Aufrufe liegt bei 4.096 Tokens. Eine laufende Ollama-Antwort lässt sich mit „Antwort stoppen“ abbrechen. Der bis dahin erzeugte Text bleibt als gestoppte Antwort im Verlauf. Bei Modellen mit Denkphase zeigt ChatHA „Modell denkt nach …“, bis Antworttext kommt. Antworten im HA-MCP-Modus lassen sich nicht stoppen, weil Home Assistant sie selbst ausführt.
+Wähle „Ollama direkt“, um im selben Verlauf ein lokales Modell auszuwählen. Dieser Modus zeigt den Antworttext laufend an. Nach Abschluss zeigt ChatHA Eingabe- und Ausgabetokens sowie die Generierungsgeschwindigkeit. HA-Werkzeuge stehen in diesem Modus nicht bereit. Das Ausgabelimit für direkte Ollama-Aufrufe liegt bei 4.096 Tokens. Eine laufende Ollama-Antwort lässt sich mit „Antwort stoppen“ abbrechen. Der bis dahin erzeugte Text bleibt als gestoppte Antwort im Verlauf. Bei Modellen mit Denkphase zeigt ChatHA „Modell denkt nach …“, bis Antworttext kommt. Während des Wartens lassen sich unter „Zwischenschritte“ der Denktext, die Werkzeugaufrufe und der Anfang der Werkzeugergebnisse live mitlesen. Diese Zwischenschritte werden nicht gespeichert. Antworten im HA-MCP-Modus lassen sich nicht stoppen, weil Home Assistant sie selbst ausführt.
 
 Jede Antwort hat einen Knopf zum Kopieren. Links in Antworten öffnen sich in einem neuen Tab.
 
@@ -43,3 +43,15 @@ In diesem Modus braucht ChatHA nur Ollama. Das gewählte Modell bekommt fünf We
 Mit der Option `ha_tool_actions: false` bietet ChatHA nur die vier Lesewerkzeuge an. Das Modell muss Tool-Calling unterstützen, zum Beispiel Qwen 3 oder Llama 3.1 und neuer. Ein Modell ohne Tool-Unterstützung meldet einen Ollama-Fehler.
 
 Pro Frage sind bis zu acht Werkzeugrunden mit je höchstens fünf Aufrufen möglich. Unter jeder Antwort zeigt ChatHA die ausgeführten Werkzeugaufrufe. Auch bei Fehlern oder nach dem Stoppen bleibt die Liste sichtbar, damit du prüfen kannst, was ausgeführt wurde. Das Zeitlimit `timeout` gilt für die ganze Frage einschließlich aller Werkzeugrunden. Die Uhrzeit im Prompt folgt der Zeitzone von Home Assistant.
+
+## Automationen bearbeiten
+
+Mit `ha_tool_edit_automations: true` bekommt das Modell zusätzlich `propose_automation_change`. Die Option ist standardmäßig aus und unabhängig von `ha_tool_actions`. Das Modell kann damit nichts speichern, sondern nur einen Vorschlag machen. ChatHA zeigt ihn unter der Antwort als Vorher-Nachher-Vergleich. Erst ein Klick auf **Übernehmen** schreibt in Home Assistant.
+
+- Bei Blueprint-Automationen werden nur einzelne Eingaben geändert. Alle übrigen bleiben erhalten.
+- Bei anderen Automationen lassen sich Name, Beschreibung, Modus, Auslöser, Bedingungen und Aktionen ändern. Eine geänderte Liste wird als Ganzes ersetzt. ChatHA warnt, wenn sie dabei kürzer wird.
+- ChatHA warnt auch vor Entitäten, die es in Home Assistant nicht gibt.
+- Wurde die Automation seit dem Vorschlag geändert, lehnt ChatHA das Übernehmen ab.
+- Eingaben entfernen, Automationen anlegen oder löschen und Skripte ändern geht nicht. Ein Vorschlag darf höchstens 16 KiB groß sein, sehr große Automationen ohne Blueprint sind ausgeschlossen.
+
+Vor jedem Schreiben sichert ChatHA die alte Fassung in `/data/history/backups`. **Wiederherstellen** schreibt sie zurück, solange die Automation danach nicht erneut geändert wurde. Es bleiben die letzten 50 Sicherungen mit zusammen höchstens 16 MiB erhalten, ältere werden automatisch gelöscht. Die Knöpfe hängen am Chat: Wird er gelöscht, fehlt auch der Knopf zum Wiederherstellen.

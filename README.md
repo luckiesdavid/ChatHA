@@ -62,6 +62,7 @@ Im Reiter **Konfiguration** der App:
 | `timeout` | Maximale Wartezeit pro Anfrage in Sekunden (15–180) |
 | `ha_mcp_agent` | Nur für HA-MCP: Entitäts-ID des Konversationsagenten, z. B. `conversation.home_assistant` |
 | `ha_tool_actions` | `true`: Im Werkzeug-Modus darf das Modell Geräte schalten. `false`: nur lesen |
+| `ha_tool_edit_automations` | `true`: Das Modell darf Änderungen an Automationen vorschlagen. Gespeichert wird erst nach Klick auf **Übernehmen**. Standard: `false` |
 
 Die Entitäts-ID des Agenten steht unter **Einstellungen → Sprachassistenten** oder in der Entitätsliste mit dem Präfix `conversation.`.
 
@@ -70,7 +71,7 @@ Die Entitäts-ID des Agenten steht unter **Einstellungen → Sprachassistenten**
 1. Im Reiter **Info** auf **Starten** klicken.
 2. **In der Seitenleiste anzeigen** einschalten.
 3. Im Reiter **Protokoll** steht nach erfolgreichem Start `ChatHA ready on ingress port 8099`. Fehlt `users.json` oder ist die Ollama-Adresse nicht privat, steht dort der Fehler.
-4. ChatHA über die Seitenleiste öffnen, unten links den Modus **Ollama + HA-Werkzeuge** und daneben ein Modell wählen.
+4. ChatHA über die Seitenleiste öffnen, unten neben dem vorausgewählten Modus **Ollama + HA-Werkzeuge** ein Modell wählen.
 5. Zum Testen zum Beispiel fragen: „Wie warm ist es im Wohnzimmer?“ Unter der Antwort zeigt „Werkzeugaufrufe“, welche Entitäten gelesen oder geschaltet wurden.
 
 ## Aktualisieren

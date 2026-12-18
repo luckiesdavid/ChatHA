@@ -1,6 +1,6 @@
 name: ChatHA
 slug: ki_chat
-version: "2.5.2"
+version: "2.6.0"
 description: Privater Chat mit Ollama, eigenen HA-Werkzeugen und HA-Konversationsagenten
 arch:
   - amd64
@@ -23,9 +23,11 @@ options:
   timeout: 180
   ha_mcp_agent: "conversation.qwen4_35b_a3b_2"
   ha_tool_actions: true
+  ha_tool_edit_automations: false
 schema:
   ollama_host: str
   ollama_port: "int(1,65535)"
   timeout: "int(15,180)"
   ha_mcp_agent: str
   ha_tool_actions: bool
+  ha_tool_edit_automations: bool

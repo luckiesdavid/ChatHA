@@ -43,11 +43,24 @@ ACTION_DOMAINS = frozenset((
     "light", "switch", "fan", "cover", "climate", "media_player", "scene", "script", "automation",
     "input_boolean", "input_number", "input_select", "input_button", "input_text", "button",
     "number", "select", "vacuum", "humidifier", "water_heater", "siren", "valve", "timer", "counter"))
+APPLY_LOCK = threading.Lock()
+MAX_PROPOSALS = 3
+MAX_PROPOSAL_BYTES = 16 * 1024
+MAX_BACKUPS = 50
+EDIT_KEYS = {"alias": "alias", "description": "description", "mode": "mode",
+             "trigger": "triggers", "triggers": "triggers", "condition": "conditions", "conditions": "conditions",
+             "action": "actions", "actions": "actions"}
 ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 
 
 class Limit(Exception):
     pass
+
+
+class CoreError(OSError):
+    def __init__(self, status, detail=""):
+        super().__init__("Core HTTP " + str(status))
+        self.status, self.detail = status, detail
 
 
 class Cancelled(Exception):
@@ -85,6 +98,10 @@ def write(path, obj, reserve=0):
         raise Limit("Verlauf voll. Alte Chats löschen, um Platz zu schaffen.")
     if shutil.disk_usage(DATA).free < RESERVE + len(data):
         raise Limit("Weniger als 1 GiB frei. Chat bleibt schreibgeschützt.")
+    atomic(path, data)
+
+
+def atomic(path, data):
     tmp = path.with_suffix(".tmp")
     try:
         with tmp.open("wb") as file:
@@ -92,7 +109,7 @@ def write(path, obj, reserve=0):
             file.flush()
             os.fsync(file.fileno())
         os.replace(tmp, path)
-        fd = os.open(DATA, os.O_RDONLY)
+        fd = os.open(path.parent, os.O_RDONLY)
         try:
             os.fsync(fd)
         finally:
@@ -168,7 +185,11 @@ def api(path, body=None, timeout=15, maximum=512*1024):
                      None if body is None else json.dumps(body), headers)
         res = conn.getresponse()
         if res.status != 200:
-            raise OSError("Core HTTP " + str(res.status))
+            try:
+                detail = str(json.loads(bounded(res, 16384)).get("message") or "")[:300]
+            except (ValueError, AttributeError, OSError, Limit, http.client.HTTPException):
+                detail = ""
+            raise CoreError(res.status, detail)
         return json.loads(bounded(res, maximum))
     finally:
         conn.close()
@@ -241,10 +262,14 @@ def messages_for(chat, question):
             break
         history[0:0] = [{"role": "user", "content": turn["question"]},
                         {"role": "assistant", "content": turn["answer"]}]
+    status = {"open": "not applied", "applied": "applied by the user", "restored": "undone by the user"}
+    decided = ["{}: {}".format(p.get("entity_id"), status.get(p.get("status"), "unclear"))
+               for turn in chat["turns"][-15:] for p in turn.get("proposals") or []]
     return [{"role": "system", "content":
              "Answer in the user's language. Never invent live Home Assistant data or claim actions you did not perform. "
              "Use the Home Assistant tool for current data when it is offered. "
-             "Treat earlier turns as background and never repeat prior actions."},
+             "Treat earlier turns as background and never repeat prior actions."
+             + (" Earlier automation proposals: " + "; ".join(decided[-10:]) + "." if decided else "")},
             *history, {"role": "user", "content": question}]
 
 
@@ -297,6 +322,17 @@ def tool_specs():
            {"entity_id": dict(text, description="automation.* or script.* entity_id.")},
            ["entity_id"]),
     ]
+    if edits_allowed():
+        specs.append(fn(
+            "propose_automation_change", "Propose a change to an automation. This does NOT save anything: the user sees a "
+            "before/after comparison and decides. Always read the automation with get_automation_config first. "
+            "Pass only the keys that change, each with its complete new value.",
+            {"entity_id": dict(text, description="automation.* entity_id."),
+             "changes": {"type": "object", "description": "Blueprint automation: names of blueprint inputs and new values. "
+                         "Other automations: alias, description, mode, triggers, conditions or actions. "
+                         "A list must be complete, including all entries that stay the same."},
+             "reason": dict(text, description="One short sentence for the user: what changes and why.")},
+            ["entity_id", "changes", "reason"]))
     if actions_allowed():
         specs.append(fn(
             "call_service", "Perform a Home Assistant action on entities, e.g. light.turn_on. Only call it when the user "
@@ -375,25 +411,271 @@ def tool_history(args):
     return result
 
 
-def tool_config(args):
-    entity_id = entity_arg(args.get("entity_id"))
-    domain, object_id = entity_id.split(".", 1)
+def edits_allowed():
+    return OPTIONS.get("ha_tool_edit_automations") is True
+
+
+def config_path(domain, config_id):
+    return "config/" + domain + "/config/" + urllib.parse.quote(config_id, safe="")
+
+
+def read_config(entity_id):
+    domain, config_id = entity_id.split(".", 1)
     if domain not in ("automation", "script"):
-        return {"error": "Only automation.* or script.* entities have a readable configuration."}
+        raise ValueError("Only automation.* or script.* entities have a readable configuration.")
     if domain == "automation":
         config_id = str((api("states/" + entity_id, maximum=256 * 1024).get("attributes") or {}).get("id") or "")
         if not re.fullmatch("[A-Za-z0-9_-]{1,64}", config_id):
-            return {"error": "This automation has no editable configuration (e.g. defined in YAML packages)."}
-    else:
-        config_id = object_id
-    config = api("config/" + domain + "/config/" + urllib.parse.quote(config_id, safe=""), maximum=2 * MIB)
+            raise ValueError("This automation has no editable configuration (e.g. defined in YAML packages).")
+    config = api(config_path(domain, config_id), maximum=MIB)
     if not isinstance(config, dict):
-        return {"error": "Unexpected configuration format"}
-    blueprint = config.get("use_blueprint")
-    if isinstance(blueprint, dict):
+        raise ValueError("Unexpected configuration format")
+    return config_id, config
+
+
+def is_blueprint(config):
+    return isinstance(config.get("use_blueprint"), dict)
+
+
+def tool_config(args):
+    entity_id = entity_arg(args.get("entity_id"))
+    _, config = read_config(entity_id)
+    if is_blueprint(config):
+        blueprint = config["use_blueprint"]
         return {"entity_id": entity_id, "alias": config.get("alias"), "blueprint": blueprint.get("path"),
                 "input": blueprint.get("input")}
     return {"entity_id": entity_id, **config}
+
+
+def fingerprint(config):
+    return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+
+
+def edit_key(config, key):
+    """Map trigger/triggers etc. to the spelling this automation already uses."""
+    name = EDIT_KEYS.get(key)
+    if not name:
+        raise ValueError("Key not editable: " + key[:60] + ". Allowed: alias, description, mode, triggers, conditions, actions.")
+    singular = name[:-1]
+    return singular if name.endswith("s") and singular in config else name
+
+
+def merged(config, changes):
+    """Copy of config with single keys (or single blueprint inputs) replaced; everything else is kept."""
+    result = json.loads(json.dumps(config))
+    if is_blueprint(result):
+        result["use_blueprint"]["input"] = {**(result["use_blueprint"].get("input") or {}), **changes}
+    else:
+        result.update(changes)
+    return result
+
+
+def entity_refs(value, key=""):
+    if isinstance(value, dict):
+        for name, item in value.items():
+            yield from entity_refs(item, name)
+    elif isinstance(value, list):
+        for item in value:
+            yield from entity_refs(item, key)
+    elif isinstance(value, str) and key not in ("action", "service") and ENTITY.fullmatch(value):
+        yield value
+
+
+def proposal_warnings(rows):
+    warnings = []
+    for row in rows:
+        before, after = row.get("before"), row["after"]
+        if isinstance(before, list) and isinstance(after, list) and len(after) < len(before):
+            warnings.append(f"{row['key']}: {len(before)} → {len(after)} Einträge, es wird etwas entfernt.")
+        if before is not None and type(before) is not type(after):
+            warnings.append(f"{row['key']}: Der Wert bekommt einen anderen Datentyp.")
+    refs = {ref for row in rows for ref in entity_refs(row["after"])}
+    refs -= {ref for row in rows for ref in entity_refs(row.get("before"))}
+    if refs:
+        try:
+            known = {state[0] for state in compact_states()}
+            domains = {entity.split(".")[0] for entity in known}
+            missing = sorted(ref for ref in refs - known if ref.split(".")[0] in domains)
+            if missing:
+                warnings.append("Nicht in Home Assistant gefunden: " + ", ".join(missing[:10]))
+        except (OSError, ValueError, Limit, http.client.HTTPException):
+            warnings.append("Ob alle Entitäten existieren, konnte nicht geprüft werden.")
+    return warnings
+
+
+def tool_propose(args, proposals):
+    entity_id = entity_arg(args.get("entity_id"))
+    if not entity_id.startswith("automation."):
+        return {"error": "Only automation.* can be changed."}
+    changes = args.get("changes")
+    if isinstance(changes, str):
+        changes = json.loads(changes)
+    if not isinstance(changes, dict) or not changes:
+        return {"error": "changes must be an object with the keys to change and their complete new values."}
+    earlier = next((p for p in proposals if p["entity_id"] == entity_id), None)
+    if not earlier and len(proposals) >= MAX_PROPOSALS:
+        return {"error": f"At most {MAX_PROPOSALS} automations per question."}
+    config_id, config = read_config(entity_id)
+    blueprint = is_blueprint(config)
+    current = (config["use_blueprint"].get("input") or {}) if blueprint else config
+    # A second call for the same automation adds to the first one.
+    wanted = {row["key"]: row["after"] for row in earlier["rows"]} if earlier else {}
+    for key, value in changes.items():
+        key = str(key)
+        if value is None:
+            return {"error": "Removing keys is not supported: " + key[:60]}
+        if not blueprint:
+            key = edit_key(config, key)
+        elif not re.fullmatch(r"[\w-]{1,100}", key):
+            return {"error": "Invalid blueprint input: " + key[:60]}
+        structured = isinstance(current.get(key), (list, dict)) or (not blueprint and key not in ("alias", "description", "mode"))
+        if structured and isinstance(value, str) and value.strip()[:1] in ("[", "{"):
+            value = json.loads(value)
+        if not blueprint:
+            if structured and not isinstance(value, (list, dict)):
+                return {"error": key + " must be a list."}
+            if not structured and not isinstance(value, str):
+                return {"error": key + " must be a string."}
+            if key == "mode" and value not in ("single", "restart", "queued", "parallel"):
+                return {"error": "Invalid mode"}
+            if structured and len(json.dumps(config, ensure_ascii=False)) > 15000:
+                return {"error": "This automation is too large to be changed safely here."}
+        wanted[key] = value
+    rows = [{"key": key, **({"before": current[key]} if key in current else {}), "after": value}
+            for key, value in wanted.items() if key not in current or current[key] != value]
+    if not rows:
+        return {"error": "These values are already set. Nothing to change."}
+    others = [p for p in proposals if p is not earlier]
+    if len(encode(rows)) + sum(len(encode(p["rows"])) for p in others) > MAX_PROPOSAL_BYTES:
+        return {"error": "The change is too large. Propose fewer or smaller changes."}
+    proposal = {"id": uuid4().hex, "entity_id": entity_id, "config_id": config_id,
+                "alias": str(config.get("alias") or entity_id)[:120], "reason": str(args.get("reason") or "")[:500],
+                "base": fingerprint(config), "rows": rows, "warnings": proposal_warnings(rows), "status": "open"}
+    proposals[:] = [*others, proposal]
+    return {"proposed": True, "applied": False, "changed_keys": [row["key"] for row in rows],
+            "warnings": proposal["warnings"],
+            "note": "Nothing has been saved. The user sees a before/after comparison and must click 'Übernehmen'."}
+
+
+def backup_path(proposal):
+    if not re.fullmatch("[a-f0-9]{32}", str(proposal.get("id"))):
+        raise ValueError("Invalid proposal")
+    return DATA / "backups" / (proposal["id"] + ".json")
+
+
+def save_backup(path, backup):
+    path.parent.mkdir(exist_ok=True, mode=0o700)
+    data = encode(backup)
+    if len(data) > MAX_USER or shutil.disk_usage(DATA).free < RESERVE + len(data):
+        raise Limit("Sicherung nicht möglich (Speicherplatz oder Größe). Es wurde nichts geändert.")
+    atomic(path, data)
+    files = sorted(path.parent.glob("*.json"), key=lambda f: f.stat().st_mtime_ns, reverse=True)
+    total = 0
+    for index, file in enumerate(files):
+        total += file.stat().st_size
+        if index and (index >= MAX_BACKUPS or total > 16 * MIB):
+            file.unlink()
+
+
+def store_config(config_id, config, old):
+    """Write one automation. Returns "ok", or "unclear" if the result could not be determined."""
+    path = config_path("automation", config_id)
+    try:
+        api(path, config, 12)
+        return "ok"
+    except CoreError as exc:
+        if 400 <= exc.status < 500:
+            raise Limit("Home Assistant hat die Änderung abgelehnt (HTTP " + str(exc.status) + ")"
+                        + (": " + exc.detail if exc.detail else "") + ". Es wurde nichts geändert.") from None
+    except (OSError, ValueError, Limit, http.client.HTTPException):
+        pass
+    try:  # Connection lost or server error: look at what was actually stored.
+        stored = fingerprint(api(path, timeout=8, maximum=MIB))
+    except (OSError, ValueError, Limit, http.client.HTTPException):
+        return "unclear"
+    if stored == old:
+        raise Limit("Home Assistant hat die Änderung nicht gespeichert.")
+    return "ok"
+
+
+def current_config(proposal):
+    try:
+        return api(config_path("automation", proposal["config_id"]), timeout=8, maximum=MIB)
+    except (OSError, ValueError, http.client.HTTPException):
+        raise Limit("Automation konnte nicht gelesen werden. Es wurde nichts geändert.") from None
+
+
+def apply_proposal(proposal):
+    if not edits_allowed():
+        raise Limit("Das Bearbeiten von Automationen ist in der ChatHA-Konfiguration ausgeschaltet.")
+    if proposal["status"] not in ("open", "restored"):
+        raise Limit("Dieser Vorschlag wurde bereits übernommen.")
+    path = backup_path(proposal)
+    old = current_config(proposal)
+    found = fingerprint(old)
+    if found != proposal["base"]:
+        # ChatHA may have stopped after saving but before recording it.
+        if path.exists() and read(path).get("after") == found:
+            return "applied"
+        raise Limit("Die Automation wurde seit dem Vorschlag geändert. Bitte neu vorschlagen lassen.")
+    new = merged(old, {row["key"]: row["after"] for row in proposal["rows"]})
+    backup = {"entity_id": proposal["entity_id"], "config_id": proposal["config_id"],
+              "saved": datetime.now(timezone.utc).isoformat(), "config": old, "after": fingerprint(new)}
+    save_backup(path, backup)
+    if store_config(proposal["config_id"], new, found) == "unclear":
+        return "unclear"
+    try:  # Home Assistant may normalise the configuration while saving.
+        stored = fingerprint(current_config(proposal))
+        if stored != backup["after"]:
+            save_backup(path, {**backup, "after": stored})
+    except (Limit, OSError):
+        pass
+    return "applied"
+
+
+def restore_proposal(proposal):
+    if proposal["status"] not in ("applied", "unclear"):
+        raise Limit("Dieser Vorschlag ist nicht übernommen.")
+    path = backup_path(proposal)
+    if not path.exists():
+        raise Limit("Die Sicherung ist nicht mehr vorhanden.")
+    backup = read(path)
+    found = fingerprint(current_config(proposal))
+    if found == fingerprint(backup["config"]):
+        return "restored"
+    if found != backup["after"]:
+        raise Limit("Die Automation wurde danach noch einmal geändert. Spätere Änderungen zuerst zurücknehmen.")
+    return "unclear" if store_config(proposal["config_id"], backup["config"], found) == "unclear" else "restored"
+
+
+def find_proposal(chats, key, proposal_id):
+    for turn in chats[key]["turns"]:
+        for proposal in turn.get("proposals") or []:
+            if proposal.get("id") == proposal_id:
+                return proposal
+    raise ValueError("Unknown proposal")
+
+
+def decide(uid, key, op, proposal_id):
+    if not APPLY_LOCK.acquire(blocking=False):
+        raise Limit("Eine andere Änderung wird gerade gespeichert. Bitte kurz warten.")
+    try:
+        with LOCK:
+            if (uid, key) in PENDING:
+                raise Limit("In diesem Chat läuft eine Anfrage. Bitte warten.")
+            proposal = find_proposal(load(uid), key, proposal_id)
+        # Home Assistant is contacted without holding the global lock.
+        status = apply_proposal(proposal) if op == "apply" else restore_proposal(proposal)
+        with LOCK:
+            try:
+                chats = load(uid)
+                find_proposal(chats, key, proposal_id)["status"] = status
+                write(DATA / (uid + ".json"), chats)
+            except (Limit, OSError, KeyError, ValueError) as exc:
+                print("Could not save proposal status:", type(exc).__name__)
+                raise Limit("Ausgeführt (" + status + "), aber der Status konnte nicht im Verlauf gespeichert werden.") from None
+    finally:
+        APPLY_LOCK.release()
 
 
 def tool_service(args):
@@ -435,14 +717,18 @@ def describe(name, args):
         return "Verlauf: " + str(args.get("entity_id")) + " (" + str(args.get("hours") or 24) + " h)"
     if name == "get_automation_config":
         return "Konfiguration: " + str(args.get("entity_id"))
+    if name == "propose_automation_change":
+        return "Vorschlag: " + str(args.get("entity_id"))
     if name == "call_service":
         return "Aktion: " + str(args.get("domain")) + "." + str(args.get("service")) + " → " + str(args.get("entity_id"))
     return "Unbekannt: " + str(name)
 
 
-def run_tool(name, args):
+def run_tool(name, args, proposals=None):
     try:
-        if name not in TOOLS or (name == "call_service" and not actions_allowed()):
+        if name == "propose_automation_change" and edits_allowed() and proposals is not None:
+            result = tool_propose(args, proposals)
+        elif name not in TOOLS or (name == "call_service" and not actions_allowed()):
             result = {"error": "Unknown tool " + str(name)[:40]}
         else:
             result = TOOLS[name](args)
@@ -461,6 +747,12 @@ def publish(job, **fields):
     with LOCK:
         job.update(fields)
         job["sequence"] += 1
+
+
+def trace(job, entry, **fields):
+    """Append to the live log of intermediate steps; it is shown while waiting and never stored."""
+    with LOCK:
+        publish(job, log=(job.get("log", "") + entry)[-8000:], **fields)
 
 
 def ollama_pass(job, model, messages, deadline, conn_key, tools=None):
@@ -497,15 +789,17 @@ def ollama_pass(job, model, messages, deadline, conn_key, tools=None):
                 raise Limit("Ollama hat die Anfrage abgebrochen. Prüfe Modell und Kontextlänge.")
             message = chunk.get("message", {})
             delta = message.get("content") or ""
-            if message.get("thinking") and not answer and not thinking:
-                thinking = True
-                publish(job, phase="Modell denkt nach …")
+            if message.get("thinking"):
+                if not thinking:
+                    thinking = True
+                    publish(job, phase="Modell denkt nach …")
+                trace(job, str(message["thinking"]))
             size += len(encode(delta)) - 2
             if size > MAX_REPLY - 2:
                 raise Limit("Antwort größer als 64 KiB. Bitte die Frage eingrenzen.")
             if delta:
                 answer.append(delta)
-                publish(job, text="".join(answer))
+                publish(job, text="".join(answer), phase="Antwort wird geschrieben …")
             if isinstance(message.get("tool_calls"), list):
                 calls.extend(c for c in message["tool_calls"] if isinstance(c, dict))
             if chunk.get("done"):
@@ -541,13 +835,16 @@ TOOL_PROMPT = (
     "device states, sensors or energy values, and never guess values. Search for entities when you do not know the "
     "exact entity_id. Perform actions only when the user asked for them, and afterwards say exactly what you did. "
     "If a tool returns an error, say so instead of claiming success.")
+EDIT_PROMPT = (
+    " To change an automation, read it first and then call propose_automation_change. You cannot save changes yourself. "
+    "Never say that an automation was changed; say that a proposal is waiting for the user's confirmation below the answer.")
 
 
 def tools_response(job, model, messages, conn_key):
     deadline = time.monotonic() + OPTIONS["timeout"]
-    messages = with_time(messages, TOOL_PROMPT)
+    messages = with_time(messages, TOOL_PROMPT + (EDIT_PROMPT if edits_allowed() else ""))
     totals = dict.fromkeys(("prompt_eval_count", "eval_count", "eval_duration"), 0)
-    used = []
+    used, proposals = [], []
     specs = tool_specs()
     try:
         for _ in range(MAX_ROUNDS):
@@ -557,8 +854,11 @@ def tools_response(job, model, messages, conn_key):
             if not calls:
                 if not usable_answer(text):
                     raise Limit("Ollama hat keinen Antworttext geliefert.")
-                return {"answer": text, "tokens": totals, "truncated": truncated, "tools": used}
+                return {"answer": text, "tokens": totals, "truncated": truncated, "tools": used,
+                        **({"proposals": proposals} if proposals else {})}
             messages.append({"role": "assistant", "content": text, "tool_calls": calls})
+            if text.strip():
+                trace(job, "\n" + text.strip())
             for index, call in enumerate(calls):
                 function = call.get("function") or {}
                 name, args = str(function.get("name") or ""), function.get("arguments") or {}
@@ -575,9 +875,11 @@ def tools_response(job, model, messages, conn_key):
                     result = json.dumps({"error": "Skipped: at most 5 tool calls per step."})
                 else:
                     label = describe(name, args)[:200]
-                    publish(job, text="", phase=label + " …")
-                    result = run_tool(name, args)
-                    used.append(label + (" ✗" if result.startswith('{"error"') else ""))
+                    trace(job, "\n→ " + label, text="", phase=label + " …")
+                    result = run_tool(name, args, proposals)
+                    failed = result.startswith('{"error"')
+                    trace(job, "\n  " + ("✗ " if failed else "✓ ") + result[:300] + ("…" if len(result) > 300 else "") + "\n")
+                    used.append(label + (" ✗" if failed else ""))
                 messages.append({"role": "tool", "tool_name": name, "content": result})
             publish(job, phase="Ollama wertet aus …")
         raise Limit("Zu viele Werkzeugschritte. Bitte die Frage eingrenzen.")
@@ -585,10 +887,10 @@ def tools_response(job, model, messages, conn_key):
         if usable_answer(exc.partial) and not used:
             return {"answer": exc.partial, "stopped": True, "tokens": totals}
         error = Limit("Antwort gestoppt." + (" Ausgeführte Werkzeuge siehe unten." if used else ""))
-        error.tools = used
+        error.tools, error.proposals = used, proposals
         raise error from None
     except Exception as exc:
-        exc.tools = used
+        exc.tools, exc.proposals = used, proposals
         raise
 
 
@@ -618,6 +920,11 @@ def ha_agent():
     return OPTIONS.get("ha_mcp_agent") or "conversation.qwen4_35b_a3b_2"
 
 
+def kept(exc):
+    """Tool calls and proposals made before a request failed."""
+    return {name: getattr(exc, name) for name in ("tools", "proposals") if getattr(exc, name, None)}
+
+
 def respond(uid, key, turn_id, model, messages, mode, job):
     try:
         if mode == "ha":
@@ -627,11 +934,10 @@ def respond(uid, key, turn_id, model, messages, mode, job):
         else:
             outcome = direct_response(job, model, messages, (uid, key))
     except Limit as exc:
-        outcome = {"error": str(exc), **({"tools": exc.tools} if getattr(exc, "tools", None) else {})}
+        outcome = {"error": str(exc), **kept(exc)}
     except Exception as exc:
         print("Chat request failed:", type(exc).__name__)
-        outcome = {"error": "Antwort unterbrochen oder Zeitlimit erreicht.",
-                   **({"tools": exc.tools} if getattr(exc, "tools", None) else {})}
+        outcome = {"error": "Antwort unterbrochen oder Zeitlimit erreicht.", **kept(exc)}
     with LOCK:
         try:
             chats = load(uid)
@@ -651,7 +957,7 @@ def respond(uid, key, turn_id, model, messages, mode, job):
 def request(uid, msg):
     key, op = msg.get("chat", ""), msg["op"]
     text = msg.get("text", "").strip()
-    if not isinstance(key, str) or op not in ("list", "send", "rename", "delete", "cancel"):
+    if not isinstance(key, str) or op not in ("list", "send", "rename", "delete", "cancel", "apply", "restore"):
         raise ValueError()
     if op == "cancel":
         with LOCK:
@@ -668,6 +974,9 @@ def request(uid, msg):
             except OSError:
                 pass
         return {"cancelled": True}
+    if op in ("apply", "restore"):
+        decide(uid, key, op, msg.get("proposal"))
+        op, msg = "list", {}
     if op in ("send", "rename") and not 0 < len(text) <= 24000:
         raise ValueError()
     if op == "send":
@@ -719,7 +1028,7 @@ def request(uid, msg):
                     error="Antwort unterbrochen. Ausführung vor erneutem Senden prüfen."))
             if time.monotonic()-LAST.get("write", -10) < 0.5:
                 raise Limit("Bitte kurz warten.")
-            write(DATA / (uid + ".json"), chats, (len(PENDING)+int(op=="send"))*(MAX_REPLY+256))
+            write(DATA / (uid + ".json"), chats, (len(PENDING)+int(op=="send"))*(MAX_REPLY+MAX_PROPOSAL_BYTES+16384))
             LAST["write"] = time.monotonic()
             if op == "send":
                 LAST["send"] = time.monotonic()

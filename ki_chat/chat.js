@@ -25,6 +25,22 @@ customElements.define('ha-icon',class extends HTMLElement{
     this.innerHTML='<svg style="width:var(--mdc-icon-size);height:var(--mdc-icon-size)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>'
   }
 })
+const plain=v=>v===undefined?'':typeof v==='string'?v:JSON.stringify(v,(k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort(([a],[b])=>a<b?-1:1)):x,2)
+// Line diff: removed lines, added lines and unchanged context.
+function diffView(before,after){
+  const a=before===undefined?[]:plain(before).split('\n'),b=plain(after).split('\n'),box=document.createElement('div')
+  box.className='diff'
+  const len=Array.from({length:a.length+1},()=>new Uint16Array(b.length+1))
+  for(let i=a.length-1;i>=0;i--)for(let j=b.length-1;j>=0;j--)len[i][j]=a[i]===b[j]?len[i+1][j+1]+1:Math.max(len[i+1][j],len[i][j+1])
+  const add=(sign,text,cls='')=>{const d=document.createElement('div');d.className=cls;d.textContent=sign+' '+text;box.append(d)}
+  let i=0,j=0
+  while(i<a.length||j<b.length){
+    if(i<a.length&&j<b.length&&a[i]===b[j]){add(' ',a[i++]);j++}
+    else if(i<a.length&&(j===b.length||len[i+1][j]>=len[i][j+1]))add('−',a[i++],'old')
+    else add('+',b[j++],'new')
+  }
+  return box
+}
 class KIChat extends HTMLElement {
   constructor(){
     super()
@@ -104,7 +120,9 @@ footer{flex-direction:column;padding:8px 20px max(12px,env(safe-area-inset-botto
 .composer{align-items:flex-end;gap:8px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:16px;padding:10px 11px 10px 15px;box-shadow:0 3px 14px #0000000a}
 .composer:focus-within{border-color:var(--teal)}
 textarea{flex:1;font-size:15px;resize:none;min-height:34px;max-height:32vh;overflow-y:auto;outline:none!important;padding:5px 0}
-.meta{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}.meta small{margin:0}.meta button,.stop{font-size:12px;padding:2px 8px;color:var(--dim);border:1px solid var(--line)}.stop{margin-top:10px}.calls{margin-top:8px;font-size:12px;color:var(--dim)}.calls summary{justify-content:flex-start;width:fit-content}.calls div{white-space:pre-line;padding:4px 8px;border-left:2px solid var(--line);margin-top:4px}.stop:hover{color:#d25550}article a{color:var(--teal);text-decoration:underline}
+.meta{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}.meta small{margin:0}.meta button,.stop{font-size:12px;padding:2px 8px;color:var(--dim);border:1px solid var(--line)}.stop{margin-top:10px}.live{display:flex;align-items:center;gap:9px;color:var(--dim);font-size:13px}.live i{width:14px;height:14px;flex:none;border:2px solid var(--line);border-top-color:var(--teal);border-radius:50%;animation:spin .9s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.live i{animation-duration:4s}}.log summary::before,.calls summary::before{content:"▸"}.log[open] summary::before,.calls[open] summary::before{content:"▾"}.log{margin:6px 0 10px;font-size:12px;color:var(--dim)}.log summary{justify-content:flex-start;width:fit-content}.log div{white-space:pre-wrap;max-height:240px;overflow:auto;padding:8px 11px;margin-top:4px;border-left:2px solid var(--line);background:var(--soft);line-height:1.5}
+.proposal{white-space:normal;margin-top:14px;padding:13px 15px;border:1px solid var(--line);border-radius:12px;font-size:14px}.proposal p{margin:4px 0 8px}.proposal h4{margin:12px 0 4px;font:600 12px ui-monospace,monospace}.diff{font:12px/1.55 ui-monospace,monospace;white-space:pre-wrap;max-height:320px;overflow:auto;border:1px solid var(--line);border-radius:8px}.diff div{padding:0 9px}.diff .old{background:#d2555026}.diff .new{background:#19b39c26}.warn{color:#c0702f}.proposal .act{margin-top:12px;border:1px solid var(--line)}.proposal .apply{background:var(--teal);color:#fff}.proposal .apply:hover{background:#096e65}
+.calls{margin-top:8px;font-size:12px;color:var(--dim)}.calls summary{justify-content:flex-start;width:fit-content}.calls div{white-space:pre-line;padding:4px 8px;border-left:2px solid var(--line);margin-top:4px}.stop:hover{color:#d25550}article a{color:var(--teal);text-decoration:underline}
 #send{background:var(--teal);color:white;border-radius:10px;width:34px;height:34px}
 #send:hover{background:#096e65}
 #send ha-icon{--mdc-icon-size:20px}
@@ -126,7 +144,7 @@ footer small{text-align:center;font-size:11px}
 <div id="body"></div><div id="info" role="status"></div>
 <footer><div class="composer"><textarea rows="2" maxlength="24000" placeholder="Nachricht schreiben …" aria-label="Nachricht"></textarea>
 <button id="send" class="icon" title="Senden" aria-label="Senden"><ha-icon icon="mdi:arrow-up"></ha-icon></button></div>
-<div class="choices"><select id="mode" aria-label="Chatmodus"><option value="ha">HA-MCP</option><option value="ollama">Ollama direkt</option><option value="tools">Ollama + HA-Werkzeuge</option></select>
+<div class="choices"><select id="mode" aria-label="Chatmodus"><option value="tools" selected>Ollama + HA-Werkzeuge</option><option value="ollama">Ollama direkt</option><option value="ha">HA-MCP</option></select>
 <select id="ollama" aria-label="Ollama-Modell" hidden></select></div></footer></section></main>
 `
     const $=this.$=s=>this.shadowRoot.querySelector(s)
@@ -371,7 +389,7 @@ footer small{text-align:center;font-size:11px}
       for(const [i,q] of [airQuestion,'Welche NSPanel-Blueprints sind aktiv? Nur prüfen.','Liste meine Dashboards auf.'].entries()){
         const b=document.createElement('button');const icon=document.createElement('ha-icon')
         icon.icon=['mdi:lightning-bolt-outline','mdi:layers-outline','mdi:view-dashboard-outline'][i]
-        b.append(icon,q);b.onclick=()=>{$('textarea').value=i===0?airPrompt:q;$('#mode').value='ha';this.updateAgent();$('textarea').focus()};$('.empty').append(b)
+        b.append(icon,q);b.onclick=()=>{$('textarea').value=i===0?airPrompt:q;$('#mode').value=i===0?'tools':'ha';this.resize();this.updateAgent();$('textarea').focus()};$('.empty').append(b)
       }
     }else for(const t of c.turns){
       const a=document.createElement('article')
@@ -379,10 +397,17 @@ footer small{text-align:center;font-size:11px}
       a.firstChild.textContent=t.question
       a.lastChild.textContent=t.mode==='ha'?'HA-MCP · '+t.model.replace(/^conversation\./,''):t.mode==='tools'?t.model+' · HA-Werkzeuge':t.model||c.agent||'Home Assistant'
       if(this.pending?.has(id)&&t===c.turns.at(-1)){
+        const live=document.createElement('div'),phase=document.createElement('span')
+        live.className='live';live.append(document.createElement('i'),phase)
+        const log=document.createElement('details'),head=document.createElement('summary'),steps=document.createElement('div')
+        log.className='log';log.open=!!this.showLog;head.textContent='Zwischenschritte'
+        log.ontoggle=()=>{if(log.isConnected)this.showLog=log.open;steps.scrollTop=steps.scrollHeight}
+        log.append(head,steps)
         this.streamBox=document.createElement('div')
         this.streamBox.className='stream'
-        this.streamBox.textContent=this.streamText||'Warte auf Antwort …'
-        a.append(this.streamBox)
+        a.append(live,log,this.streamBox)
+        this.live={phase,log,steps}
+        this.renderStream()
         if(t.mode==='ollama'||t.mode==='tools'){
           const stop=document.createElement('button')
           stop.className='stop';stop.textContent='Antwort stoppen'
@@ -413,7 +438,7 @@ footer small{text-align:center;font-size:11px}
             field.focus()
           }
           error.append(edit)
-          if(air)edit.addEventListener('click',()=>{$('#mode').value='ha';this.updateAgent()})
+          if(air)edit.addEventListener('click',()=>{$('#mode').value='tools';this.updateAgent()})
         }
       }else{
         this.format(a,t.answer)
@@ -441,6 +466,7 @@ footer small{text-align:center;font-size:11px}
         list.textContent=t.tools.join('\n')
         calls.append(sum,list);a.append(calls)
       }
+      for(const p of t.proposals||[])a.append(this.proposal(p))
       box.append(a)
     }
     this.sendFailed=false
@@ -449,11 +475,47 @@ footer small{text-align:center;font-size:11px}
     box.scrollTop=c?box.scrollHeight:0
     this.watchStream()
   }
+  renderStream(){
+    const {text='',phase='Warte auf Antwort …',log=''}=this.streamState||{}, {phase:label,log:details,steps}=this.live
+    if(label.textContent!==phase)label.textContent=phase
+    details.hidden=!log.trim()
+    if(steps.textContent!==log.trim()){
+      const atEnd=steps.scrollHeight-steps.scrollTop-steps.clientHeight<40
+      steps.textContent=log.trim()
+      if(atEnd)steps.scrollTop=steps.scrollHeight
+    }
+    this.streamBox.textContent=text
+  }
+  proposal(p){
+    const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e}
+    const card=el('div','','proposal')
+    card.append(el('strong','Vorschlag: '+p.alias),el('small',p.entity_id))
+    if(p.reason)card.append(el('p',p.reason))
+    for(const row of p.rows)card.append(el('h4',row.key+('before' in row?'':' (bisher nicht gesetzt)')),diffView(row.before,row.after))
+    for(const w of p.warnings||[])card.append(el('p','⚠ '+w,'warn'))
+    const [label,op,state]={
+      open:['Übernehmen','apply','Noch nicht gespeichert.'],applied:['Wiederherstellen','restore','Übernommen. Die vorherige Fassung ist gesichert.'],
+      restored:['Erneut übernehmen','apply','Vorherige Fassung wiederhergestellt.'],
+      unclear:['Wiederherstellen','restore','Ergebnis unklar, weil Home Assistant nicht geantwortet hat. Bitte die Automation prüfen.']
+    }[p.status]||[]
+    if(!op)return card
+    card.append(el('p',state))
+    const button=el('button',label,'act '+op)
+    button.onclick=async()=>{
+      if(this.busy)return
+      const box=this.$('#body'),top=box.scrollTop
+      button.disabled=true
+      await this.request(op,{proposal:p.id})
+      box.scrollTop=top;button.disabled=false
+    }
+    card.append(button)
+    return card
+  }
   closeStream(){
     this.stream?.close()
     this.stream=null
     this.streamKey=null
-    this.streamText=''
+    this.streamState=null
   }
   watchStream(){
     const key=this.key
@@ -467,10 +529,10 @@ footer small{text-align:center;font-size:11px}
     const stream=this.stream=new EventSource('./stream/'+key)
     stream.onmessage=event=>{
       if(this.stream!==stream||!this.streamBox)return
-      const {text,phase}=JSON.parse(event.data)
+      this.streamState=JSON.parse(event.data)
       const box=this.$('#body')
       const atEnd=box.scrollHeight-box.scrollTop-box.clientHeight<80
-      this.streamBox.textContent=this.streamText=text||phase
+      this.renderStream()
       if(atEnd)box.scrollTop=box.scrollHeight
     }
     stream.addEventListener('done',()=>{
