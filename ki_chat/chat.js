@@ -76,7 +76,7 @@ input{width:100%;color:var(--primary-text-color)}
 .name small{font-size:11px;margin-top:3px}
 header{border-bottom:1px solid var(--line);padding:9px 18px 9px 10px;gap:3px;position:relative;z-index:1}
 header b{flex:1;margin:0 6px;font-weight:600}
-.status{margin-left:10px;max-width:56%;min-width:0;font-size:12px;line-height:18px}
+.status{margin-left:10px;max-width:44%;min-width:0;font-size:12px;line-height:18px}
 #agent,summary{justify-content:flex-end;gap:6px}
 #agent{padding-right:5px}
 #agent::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--dot,#d89a35);flex:none}
@@ -92,7 +92,8 @@ summary::-webkit-details-marker{display:none}
 summary ha-icon{--mdc-icon-size:14px}
 details[open] summary ha-icon{transform:rotate(180deg)}
 #modelDetails{position:absolute;right:12px;top:calc(100% + 5px);width:min(340px,95%);white-space:pre-line;overflow-wrap:anywhere;line-height:1.9;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--base);box-shadow:0 8px 32px #0002;max-height:45vh;overflow:auto}
-#modelText::first-line{font-weight:600}#testResult{border-bottom:1px solid var(--line);padding-bottom:9px;margin-bottom:9px;line-height:1.7}#testResult .ok{color:#1fa583}#testResult .bad{color:#d25550}#test{font-size:12px;padding:3px 10px;border:1px solid var(--line)}
+#modelDetails::first-line{font-weight:600}
+header #mode{flex:none;max-width:210px;font-size:12px;border:1px solid var(--line);padding:5px 8px;margin-left:6px}
 #body{flex:1;overflow:auto;padding:24px;min-height:0}
 article,footer,#info{width:100%;max-width:808px;margin:0 auto}
 article{overflow-wrap:anywhere;white-space:pre-wrap;padding-bottom:30px;font-size:15px;line-height:1.65}
@@ -129,7 +130,7 @@ textarea{flex:1;font-size:15px;resize:none;min-height:34px;max-height:32vh;overf
 #send ha-icon{--mdc-icon-size:20px}
 footer small{text-align:center;font-size:11px}
 #info{padding:0 22px}
-@container(max-width:540px){header{padding:8px 6px;flex-wrap:wrap}.status{max-width:100%;width:100%;margin:0}#body{padding:14px}footer{padding-inline:12px}textarea{font-size:16px}.empty button{padding-inline:4px}}
+@container(max-width:540px){header{padding:8px 6px;flex-wrap:wrap;row-gap:6px}header b{flex:1 1 calc(100% - 135px)}header #mode{max-width:46%;margin:0}.status{flex:1 1 40%;max-width:none;margin:0}#agentStatus{display:none}#body{padding:14px}footer{padding-inline:12px}textarea{font-size:16px}.empty button{padding-inline:4px}}
 @media(max-width:760px){aside{position:absolute;inset:0 auto 0 0;z-index:2;width:min(280px,86%);box-shadow:0 0 0 100vw #0004}.icon{width:36px;height:36px}}
 </style>
 <main><aside hidden><div class="row"><button id="new"><ha-icon icon="mdi:plus"></ha-icon>Neuer Chat</button>
@@ -140,23 +141,24 @@ footer small{text-align:center;font-size:11px}
 <button class="icon" id="menu" title="Chats ein- oder ausblenden" aria-label="Chats"><ha-icon icon="mdi:dock-left"></ha-icon></button><b>ChatHA</b>
 <button class="icon" hidden id="rename" title="Umbenennen" aria-label="Umbenennen"><ha-icon icon="mdi:pencil-outline"></ha-icon></button>
 <button class="icon" hidden id="del" title="Löschen" aria-label="Löschen"><ha-icon icon="mdi:trash-can-outline"></ha-icon></button>
+<select id="mode" aria-label="Chatmodus"><option value="tools" selected>Ollama + HA-Werkzeuge</option><option value="ollama">Ollama direkt</option><option value="ha">HA-MCP</option></select>
 <div class="status"><div id="agent"><span id="agentName"></span><span id="agentStatus" role="status"></span><span id="elapsed" role="timer"></span></div>
-<details id="models"><summary><span id="modelSummary">PGX · Lade Modellstatus …</span><ha-icon icon="mdi:chevron-down"></ha-icon></summary><div id="modelDetails"><div id="testResult" hidden></div><div id="modelText"></div></div></details></div></header>
+<details id="models"><summary><span id="modelSummary">PGX · Lade Modellstatus …</span><ha-icon icon="mdi:chevron-down"></ha-icon></summary><div id="modelDetails"></div></details></div></header>
 <div id="body"></div><div id="info" role="status"></div>
 <footer><div id="working" hidden><i></i><span id="workText"></span><button id="stop">Stopp</button></div><div class="composer"><textarea rows="2" maxlength="24000" placeholder="Nachricht schreiben …" aria-label="Nachricht"></textarea>
 <button id="send" class="icon" title="Senden" aria-label="Senden"><ha-icon icon="mdi:arrow-up"></ha-icon></button></div>
-<div class="choices"><select id="mode" aria-label="Chatmodus"><option value="tools" selected>Ollama + HA-Werkzeuge</option><option value="ollama">Ollama direkt</option><option value="ha">HA-MCP</option></select>
-<select id="ollama" aria-label="Ollama-Modell" hidden></select><button id="test" hidden>Modell testen</button></div></footer></section></main>
+<div class="choices"><select id="ollama" aria-label="Ollama-Modell" hidden></select></div></footer></section></main>
 `
     const $=this.$=s=>this.shadowRoot.querySelector(s)
     const mobile=()=>matchMedia('(max-width:760px)').matches
     $('aside').hidden=mobile()
     $('#menu').onclick=()=>{$('aside').hidden=!$('aside').hidden}
-    $('section').onclick=e=>{if(![$('#models'),$('#test')].some(x=>e.composedPath().includes(x)))$('#models').open=false;if(mobile()&&!e.composedPath().includes($('#menu'))) $('aside').hidden=true}
+    $('section').onclick=e=>{if(!e.composedPath().includes($('#models')))$('#models').open=false;if(mobile()&&!e.composedPath().includes($('#menu'))) $('aside').hidden=true}
     this.onkeydown=e=>{if(e.key==='Escape'){$('#models').open=false;if(mobile())$('aside').hidden=true}}
     $('#new').onclick=()=>this.open('')
     $('#refresh').onclick=()=>this.request('list')
-    $('#mode').onchange=()=>{this.sendFailed=false;this.updateAgent()}
+    $('#mode').onchange=()=>{try{localStorage.setItem('chatha.mode',$('#mode').value)}catch{};this.sendFailed=false;this.updateAgent()}
+    try{const saved=localStorage.getItem('chatha.mode');if(['tools','ollama','ha'].includes(saved))$('#mode').value=saved}catch{}
     $('#ollama').onchange=()=>{this.selectedModel=$('#ollama').value;this.updateAgent()}
     $('input').oninput=()=>this.list()
     $('#rename').onclick=()=>{const text=prompt('Chatname',this.chats[this.key].title);if(text?.trim())this.request('rename',{text})}
@@ -165,7 +167,6 @@ footer small{text-align:center;font-size:11px}
       const text=$('textarea').value.trim()
       if(text&&!this.busy)this.request('send',{text,model:$('#ollama').value,mode:$('#mode').value})
     }
-    $('#test').onclick=()=>this.testModel()
     $('#stop').onclick=async()=>{
       const key=this.key
       this.stopping=key;this.renderWorking()
@@ -199,29 +200,8 @@ footer small{text-align:center;font-size:11px}
         this.modelTimer=setTimeout(()=>this.pollModels(),this.pending?.size?8000:30000)
     }
   }
-  async testModel(){
-    const $=this.$,box=$('#testResult'),model=$('#ollama').value
-    const show=(text,cls)=>{const d=document.createElement('div');d.textContent=text;if(cls)d.className=cls;box.append(d)}
-    const render=(state,note)=>{
-      box.replaceChildren();show('Test · '+(model||'kein Modell'))
-      for(const r of state.rows)show((r.ok?'✓ ':'✗ ')+r.label+': '+r.detail,r.ok?'ok':'bad')
-      if(state.running)show('… '+state.running)
-      if(note)show(note,'bad')
-    }
-    let state={running:'Start',rows:[]},errors=0
-    this.testing=true;this.updateAgent();box.hidden=false;$('#models').open=true;render(state)
-    try{
-      const started=await fetchJSON('chat',{op:'test',model})
-      if(started.code)throw Error(started.message)
-      while(state.running&&this.isConnected){
-        await new Promise(done=>setTimeout(done,700))
-        try{state=await fetchJSON('test');errors=0;render(state)}catch(e){if(++errors>4)throw e}
-      }
-    }catch(e){render({...state,running:null},e.message||String(e))}
-    finally{this.testing=false;this.updateAgent()}
-  }
   renderModels(data){
-    const $=this.$, summary=$('#modelSummary'), details=$('#modelText')
+    const $=this.$, summary=$('#modelSummary'), details=$('#modelDetails')
     const gb=n=>(n/1e9).toLocaleString('de-DE',{maximumFractionDigits:1})+' GB'
     const models=data?.models
     if(data?.status!=='ok'||!Array.isArray(models)){
@@ -287,8 +267,7 @@ footer small{text-align:center;font-size:11px}
     select.value=id
     const direct=$('#mode').value!=='ha', tools=$('#mode').value==='tools'
     const available=direct?!!id&&this.h.connected:true
-    select.hidden=$('#test').hidden=!direct
-    $('#test').disabled=!!this.testing||!!this.busy||!!this.pending?.size
+    select.hidden=!direct
     let state='ready', label=tools?'Ollama + HA bereit':direct?'Ollama bereit':'HA-Agent ausgewählt'
     if(this.otherRequest||this.pending?.has(this.key)||this.sentAt!=null){state='waiting';label='Anfrage läuft'}
     else if(!available){state='error';label='Ollama nicht verfügbar'}

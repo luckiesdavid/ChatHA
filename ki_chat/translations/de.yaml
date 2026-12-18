@@ -8,7 +8,7 @@ configuration:
     name: Ollama-Port
     description: >-
       Normalerweise 11434. Nach dem Speichern und Neustarten steht im Protokoll „Ollama OK“ oder „Ollama NOT reachable“.
-      Ausführlicher Test: In ChatHA unten auf „Modell testen“ tippen.
+      Ausführlicher Test: unten „Modell testen“ einschalten.
   timeout:
     name: Zeitlimit
     description: Maximale Wartezeit pro Frage in Sekunden (15 bis 180).
@@ -21,3 +21,12 @@ configuration:
   ha_tool_edit_automations:
     name: Änderungen an Automationen vorschlagen
     description: Das Modell darf Änderungen vorschlagen. Gespeichert wird erst nach deinem Klick auf „Übernehmen“.
+  model_test:
+    name: Modell testen
+    description: >-
+      Einschalten, speichern und die App neu starten. Geprüft werden Ollama-Server, Modell, Antwort, Tool-Calling und
+      Home-Assistant-API. Das Ergebnis erscheint als Benachrichtigung in Home Assistant und im Protokoll.
+      Danach wieder ausschalten, sonst läuft der Test bei jedem Start.
+  test_model:
+    name: Zu testendes Modell
+    description: Genauer Name wie in Ollama, zum Beispiel qwen4:35b-a3b. Die vorhandenen Namen stehen nach dem Start im Protokoll.

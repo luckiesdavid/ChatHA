@@ -893,7 +893,6 @@ def tools_response(job, model, messages, conn_key):
         raise
 
 
-TESTS = {}
 TEST_TOOL = [{"type": "function", "function": {
     "name": "get_temperature", "description": "Returns the current temperature of a room.",
     "parameters": {"type": "object", "properties": {"room": {"type": "string"}}, "required": ["room"]}}}]
@@ -911,13 +910,14 @@ def ollama_version():
         conn.close()
 
 
-def test_model(uid, model, state):
+def test_model(model):
     """Check server, model, answer, tool calling and Home Assistant; stops after the first Ollama failure."""
+    rows = []
     address = "{}:{}".format(OPTIONS["ollama_host"], OPTIONS["ollama_port"])
 
     def ask(text, tools=None):
         return ollama_pass({"sequence": 0}, model, [{"role": "user", "content": text}],
-                           time.monotonic() + OPTIONS["timeout"], ("test", uid), tools)
+                           time.monotonic() + OPTIONS["timeout"], ("test", model), tools)
 
     def server():
         return address + " · Version " + ollama_version()
@@ -947,8 +947,6 @@ def test_model(uid, model, state):
         return "Version " + str(api("config", maximum=262144).get("version"))
 
     def step(label, check):
-        with LOCK:
-            state["running"] = label
         try:
             row = {"ok": True, "label": label, "detail": check()}
         except Limit as exc:
@@ -956,32 +954,29 @@ def test_model(uid, model, state):
         except Exception as exc:
             timeout = isinstance(exc, TimeoutError) or "timed out" in str(exc)
             row = {"ok": False, "label": label, "detail": "Zeitlimit überschritten" if timeout else "nicht erreichbar"}
-        with LOCK:
-            state["rows"].append(row)
+        rows.append(row)
         return row["ok"]
 
-    try:
-        if step("Ollama-Server", server) and step("Modell", installed) and step("Antwort", answer):
-            step("Tool-Calling", tools)
-        step("Home-Assistant-API", home_assistant)
-    finally:
-        with LOCK:
-            state["running"] = None
+    if step("Ollama-Server", server) and step("Modell", installed) and step("Antwort", answer):
+        step("Tool-Calling", tools)
+    step("Home-Assistant-API", home_assistant)
+    return rows
 
 
-def start_test(uid, model):
-    with LOCK:
-        if any(state["running"] for state in TESTS.values()):
-            raise Limit("Es läuft bereits ein Test.")
-        if PENDING:
-            raise Limit("Es läuft gerade eine Anfrage. Bitte danach testen.")
-        state = TESTS[uid] = {"running": "Start", "rows": []}
+def configured_test():
+    """Model test switched on in the app configuration; the result goes to the log and to HA notifications."""
+    model = str(OPTIONS.get("test_model") or "").strip()
+    print("Modelltest läuft:", model, flush=True)
+    rows = test_model(model)
+    lines = [("✅ " if row["ok"] else "❌ ") + row["label"] + ": " + row["detail"] for row in rows]
+    passed = all(row["ok"] for row in rows)
+    print("\n".join(["Modelltest " + ("BESTANDEN" if passed else "FEHLGESCHLAGEN") + ": " + model, *lines]), flush=True)
     try:
-        threading.Thread(target=test_model, args=(uid, str(model or "")[:200], state), daemon=True).start()
-    except Exception:
-        state["running"] = None
-        raise
-    return {"started": True}
+        api("services/persistent_notification/create", {
+            "notification_id": "chatha_model_test", "message": "\n\n".join(lines),
+            "title": "ChatHA-Modelltest " + ("bestanden" if passed else "fehlgeschlagen") + ": " + model})
+    except (OSError, ValueError, Limit, http.client.HTTPException) as exc:
+        print("Could not create notification:", type(exc).__name__)
 
 
 def startup_check():
@@ -992,6 +987,8 @@ def startup_check():
         print("Ollama OK:", address, "-", len(found["models"]), "models:", ", ".join(found["models"][:20]) or "none")
     else:
         print("Ollama NOT reachable:", address, "- check ollama_host, ollama_port and that Ollama listens on 0.0.0.0")
+    if OPTIONS.get("model_test") is True:
+        configured_test()
 
 
 def ha_agent_response(agent, messages):
@@ -1057,7 +1054,7 @@ def respond(uid, key, turn_id, model, messages, mode, job):
 def request(uid, msg):
     key, op = msg.get("chat", ""), msg["op"]
     text = msg.get("text", "").strip()
-    if not isinstance(key, str) or op not in ("list", "send", "rename", "delete", "cancel", "apply", "restore", "test"):
+    if not isinstance(key, str) or op not in ("list", "send", "rename", "delete", "cancel", "apply", "restore"):
         raise ValueError()
     if op == "cancel":
         with LOCK:
@@ -1074,8 +1071,6 @@ def request(uid, msg):
             except OSError:
                 pass
         return {"cancelled": True}
-    if op == "test":
-        return start_test(uid, msg.get("model"))
     if op in ("apply", "restore"):
         decide(uid, key, op, msg.get("proposal"))
         op, msg = "list", {}
@@ -1224,11 +1219,6 @@ class Handler(BaseHTTPRequestHandler):
         elif re.fullmatch(r"/progress/[a-f0-9]{32}/[0-9]{1,9}", path):
             _, _, key, seen = path.split("/")
             self.progress(uid, key, int(seen))
-        elif path == "/test":
-            with LOCK:
-                state = TESTS.get(uid) or {"running": None, "rows": []}
-                state = {"running": state["running"], "rows": list(state["rows"])}
-            self.send(state)
         elif path == "/models":
             self.send(model_status())
         else:

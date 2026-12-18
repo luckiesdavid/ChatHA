@@ -8,7 +8,7 @@ configuration:
     name: Ollama port
     description: >-
       Usually 11434. After saving and restarting, the log shows "Ollama OK" or "Ollama NOT reachable".
-      Full test: tap "Modell testen" at the bottom of ChatHA.
+      Full test: switch on "Test model" below.
   timeout:
     name: Timeout
     description: Maximum waiting time per question in seconds (15 to 180).
@@ -21,3 +21,11 @@ configuration:
   ha_tool_edit_automations:
     name: Propose automation changes
     description: The model may propose changes. Nothing is saved until you click "Übernehmen".
+  model_test:
+    name: Test model
+    description: >-
+      Switch on, save and restart the app. Checks the Ollama server, model, answer, tool calling and Home Assistant API.
+      The result appears as a Home Assistant notification and in the log. Switch off afterwards, otherwise it runs on every start.
+  test_model:
+    name: Model to test
+    description: Exact name as in Ollama, for example qwen4:35b-a3b. The log lists the available names after each start.

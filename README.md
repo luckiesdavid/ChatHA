@@ -63,6 +63,8 @@ Im Reiter **Konfiguration** der App:
 | `ha_mcp_agent` | Nur für HA-MCP: Entitäts-ID des Konversationsagenten, z. B. `conversation.home_assistant` |
 | `ha_tool_actions` | `true`: Im Werkzeug-Modus darf das Modell Geräte schalten. `false`: nur lesen |
 | `ha_tool_edit_automations` | `true`: Das Modell darf Änderungen an Automationen vorschlagen. Gespeichert wird erst nach Klick auf **Übernehmen**. Standard: `false` |
+| `model_test` | `true`: Testet beim Start das Modell aus `test_model`. Standard: `false` |
+| `test_model` | Name des zu testenden Modells, z. B. `qwen4:35b-a3b` |
 
 Die Entitäts-ID des Agenten steht unter **Einstellungen → Sprachassistenten** oder in der Entitätsliste mit dem Präfix `conversation.`.
 
@@ -71,12 +73,17 @@ Die Entitäts-ID des Agenten steht unter **Einstellungen → Sprachassistenten**
 1. Im Reiter **Info** auf **Starten** klicken.
 2. **In der Seitenleiste anzeigen** einschalten.
 3. Im Reiter **Protokoll** steht nach erfolgreichem Start `ChatHA ready on ingress port 8099`. Fehlt `users.json` oder ist die Ollama-Adresse nicht privat, steht dort der Fehler.
-4. ChatHA über die Seitenleiste öffnen, unten neben dem vorausgewählten Modus **Ollama + HA-Werkzeuge** ein Modell wählen.
+4. ChatHA über die Seitenleiste öffnen, oben rechts den Modus (vorausgewählt: **Ollama + HA-Werkzeuge**) und unten ein Modell wählen.
 5. Zum Testen zum Beispiel fragen: „Wie warm ist es im Wohnzimmer?“ Unter der Antwort zeigt „Werkzeugaufrufe“, welche Entitäten gelesen oder geschaltet wurden.
 
 ## Modell testen
 
-**In ChatHA:** Unten neben der Modellauswahl auf **Modell testen** klicken. ChatHA prüft nacheinander Ollama-Server, Modell, Antwort, Tool-Calling und Home-Assistant-API und zeigt, was nicht klappt.
+**In der App-Konfiguration:**
+
+1. Im Reiter **Konfiguration** den Schalter **Modell testen** einschalten und bei **Zu testendes Modell** den genauen Modellnamen eintragen.
+2. Speichern und die App neu starten.
+3. Das Ergebnis erscheint als Benachrichtigung in Home Assistant und im Reiter **Protokoll**. Geprüft werden Ollama-Server, Modell, Antwort, Tool-Calling und Home-Assistant-API.
+4. Den Schalter wieder ausschalten, sonst läuft der Test bei jedem Start.
 
 **Im Protokoll:** Nach jedem Start steht im Reiter **Protokoll** entweder `Ollama OK` mit den gefundenen Modellen oder `Ollama NOT reachable`.
 
