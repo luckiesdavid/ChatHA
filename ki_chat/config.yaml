@@ -1,6 +1,6 @@
 name: ChatHA
 slug: ki_chat
-version: "2.8.1"
+version: "2.8.2"
 description: Privater Chat mit Ollama, eigenen HA-Werkzeugen und HA-Konversationsagenten
 arch:
   - amd64
@@ -12,7 +12,7 @@ ingress: true
 ingress_port: 8099
 panel_admin: true
 panel_title: ChatHA
-panel_icon: mdi:chat-processing-outline
+panel_icon: mdi:creation
 homeassistant_api: true
 map:
   - type: addon_config
