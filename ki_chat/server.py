@@ -24,7 +24,6 @@ ROOT = Path(__file__).parent
 LOCK = threading.RLock()
 PENDING = set()
 JOBS = {}
-STREAMS = threading.BoundedSemaphore(2)
 ALLOWED = set()
 OPTIONS = {}
 MIB = 1024 * 1024
@@ -894,6 +893,107 @@ def tools_response(job, model, messages, conn_key):
         raise
 
 
+TESTS = {}
+TEST_TOOL = [{"type": "function", "function": {
+    "name": "get_temperature", "description": "Returns the current temperature of a room.",
+    "parameters": {"type": "object", "properties": {"room": {"type": "string"}}, "required": ["room"]}}}]
+
+
+def ollama_version():
+    conn = http.client.HTTPConnection(OPTIONS["ollama_host"], OPTIONS["ollama_port"], timeout=5)
+    try:
+        conn.request("GET", "/api/version")
+        res = conn.getresponse()
+        if res.status != 200:
+            raise Limit("HTTP " + str(res.status))
+        return str(json.loads(bounded(res, 4096)).get("version"))[:40]
+    finally:
+        conn.close()
+
+
+def test_model(uid, model, state):
+    """Check server, model, answer, tool calling and Home Assistant; stops after the first Ollama failure."""
+    address = "{}:{}".format(OPTIONS["ollama_host"], OPTIONS["ollama_port"])
+
+    def ask(text, tools=None):
+        return ollama_pass({"sequence": 0}, model, [{"role": "user", "content": text}],
+                           time.monotonic() + OPTIONS["timeout"], ("test", uid), tools)
+
+    def server():
+        return address + " · Version " + ollama_version()
+
+    def installed():
+        with MODEL_LOCK:
+            CACHE["catalog_expiry"] = 0
+        if model not in catalog()["models"]:
+            raise Limit("„" + model + "“ ist auf dem Server nicht vorhanden." if model else "Kein Modell ausgewählt.")
+        return model
+
+    def answer():
+        start = time.monotonic()
+        text, metrics, _, _ = ask("Antworte nur mit dem Wort OK.")
+        if not usable_answer(text):
+            raise Limit("Das Modell hat keinen Text geliefert.")
+        speed = metrics["eval_count"] / (metrics["eval_duration"] / 1e9) if metrics["eval_duration"] else 0
+        return f"{time.monotonic() - start:.1f} s" + (f" · {speed:.0f} Tokens/s" if speed else "")
+
+    def tools():
+        calls = ask("Wie warm ist es im Wohnzimmer? Nutze das Werkzeug get_temperature.", TEST_TOOL)[3]
+        if not any((call.get("function") or {}).get("name") == "get_temperature" for call in calls):
+            raise Limit("Das Modell hat das Werkzeug nicht aufgerufen. Für „Ollama + HA-Werkzeuge“ ungeeignet.")
+        return "funktioniert"
+
+    def home_assistant():
+        return "Version " + str(api("config", maximum=262144).get("version"))
+
+    def step(label, check):
+        with LOCK:
+            state["running"] = label
+        try:
+            row = {"ok": True, "label": label, "detail": check()}
+        except Limit as exc:
+            row = {"ok": False, "label": label, "detail": str(exc)}
+        except Exception as exc:
+            timeout = isinstance(exc, TimeoutError) or "timed out" in str(exc)
+            row = {"ok": False, "label": label, "detail": "Zeitlimit überschritten" if timeout else "nicht erreichbar"}
+        with LOCK:
+            state["rows"].append(row)
+        return row["ok"]
+
+    try:
+        if step("Ollama-Server", server) and step("Modell", installed) and step("Antwort", answer):
+            step("Tool-Calling", tools)
+        step("Home-Assistant-API", home_assistant)
+    finally:
+        with LOCK:
+            state["running"] = None
+
+
+def start_test(uid, model):
+    with LOCK:
+        if any(state["running"] for state in TESTS.values()):
+            raise Limit("Es läuft bereits ein Test.")
+        if PENDING:
+            raise Limit("Es läuft gerade eine Anfrage. Bitte danach testen.")
+        state = TESTS[uid] = {"running": "Start", "rows": []}
+    try:
+        threading.Thread(target=test_model, args=(uid, str(model or "")[:200], state), daemon=True).start()
+    except Exception:
+        state["running"] = None
+        raise
+    return {"started": True}
+
+
+def startup_check():
+    """One line in the app log after every start, so a wrong address is visible immediately."""
+    address = "{}:{}".format(OPTIONS["ollama_host"], OPTIONS["ollama_port"])
+    found = catalog()
+    if found["connected"]:
+        print("Ollama OK:", address, "-", len(found["models"]), "models:", ", ".join(found["models"][:20]) or "none")
+    else:
+        print("Ollama NOT reachable:", address, "- check ollama_host, ollama_port and that Ollama listens on 0.0.0.0")
+
+
 def ha_agent_response(agent, messages):
     question = messages[-1]["content"]
     history = "\n".join(f"{row['role']}: {row['content']}" for row in messages[1:-1])
@@ -957,7 +1057,7 @@ def respond(uid, key, turn_id, model, messages, mode, job):
 def request(uid, msg):
     key, op = msg.get("chat", ""), msg["op"]
     text = msg.get("text", "").strip()
-    if not isinstance(key, str) or op not in ("list", "send", "rename", "delete", "cancel", "apply", "restore"):
+    if not isinstance(key, str) or op not in ("list", "send", "rename", "delete", "cancel", "apply", "restore", "test"):
         raise ValueError()
     if op == "cancel":
         with LOCK:
@@ -974,6 +1074,8 @@ def request(uid, msg):
             except OSError:
                 pass
         return {"cancelled": True}
+    if op == "test":
+        return start_test(uid, msg.get("model"))
     if op in ("apply", "restore"):
         decide(uid, key, op, msg.get("proposal"))
         op, msg = "list", {}
@@ -1033,8 +1135,8 @@ def request(uid, msg):
             if op == "send":
                 LAST["send"] = time.monotonic()
                 PENDING.add((uid, key))
-                job = {"sequence": 0, "text": "", "mode": mode,
-                       "phase": {"ha": "HA-Agent antwortet", "tools": "Ollama plant Werkzeuge …"}.get(mode, "Ollama antwortet")}
+                job = {"sequence": 1, "text": "", "mode": mode,
+                       "phase": {"ha": "HA-Agent arbeitet …"}.get(mode, "Modell wird geladen und liest die Anfrage …")}
                 JOBS[uid, key] = job
                 try:
                     args = (uid, key, token, model, messages, mode, job)
@@ -1099,35 +1201,14 @@ class Handler(BaseHTTPRequestHandler):
             return uid
         self.send(b"ChatHA: Kein Zugriff. Ingress-Konto und users.json pruefen.", "text/plain", 403)
 
-    def stream(self, uid, key):
-        if not STREAMS.acquire(blocking=False):
-            self.send({}, code=503)
-            return
-        try:
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Accel-Buffering", "no")
-            self.end_headers()
-            self.close_connection = True
-            seen = -1
-            for _ in range(1100):
-                with LOCK:
-                    job = JOBS.get((uid, key))
-                    snapshot = dict(job) if job and job["sequence"] != seen else None
-                if job is None:
-                    self.wfile.write(b"event: done\ndata: {}\n\n")
-                    return
-                if snapshot:
-                    self.wfile.write(b"data: " + encode(snapshot) + b"\n\n")
-                    seen = snapshot["sequence"]
-                else:
-                    self.wfile.write(b": waiting\n\n")
-                time.sleep(0.2)
-        except (OSError, ConnectionError):
-            pass
-        finally:
-            STREAMS.release()
+    def progress(self, uid, key, seen):
+        """Short polling instead of a stream: proxies such as HA ingress may buffer streams."""
+        with LOCK:
+            job = JOBS.get((uid, key))
+            data = {"done": True} if job is None else dict(job)
+        if data.get("sequence") == seen:
+            data = {"sequence": seen}
+        self.send(data)
 
     def do_GET(self):
         uid = self.authorized()
@@ -1140,8 +1221,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send((ROOT / "chat.js").read_bytes(), "application/javascript")
         elif path == "/status":
             self.send({**catalog(), "ha_agent": ha_agent()})
-        elif re.fullmatch(r"/stream/[a-f0-9]{32}", path):
-            self.stream(uid, path.rsplit("/", 1)[-1])
+        elif re.fullmatch(r"/progress/[a-f0-9]{32}/[0-9]{1,9}", path):
+            _, _, key, seen = path.split("/")
+            self.progress(uid, key, int(seen))
+        elif path == "/test":
+            with LOCK:
+                state = TESTS.get(uid) or {"running": None, "rows": []}
+                state = {"running": state["running"], "rows": list(state["rows"])}
+            self.send(state)
         elif path == "/models":
             self.send(model_status())
         else:
@@ -1177,5 +1264,6 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     restrict()
     setup()
+    threading.Thread(target=startup_check, daemon=True).start()
     print("ChatHA ready on ingress port 8099")
     Server(("0.0.0.0", 8099), Handler).serve_forever()

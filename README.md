@@ -74,6 +74,32 @@ Die Entitäts-ID des Agenten steht unter **Einstellungen → Sprachassistenten**
 4. ChatHA über die Seitenleiste öffnen, unten neben dem vorausgewählten Modus **Ollama + HA-Werkzeuge** ein Modell wählen.
 5. Zum Testen zum Beispiel fragen: „Wie warm ist es im Wohnzimmer?“ Unter der Antwort zeigt „Werkzeugaufrufe“, welche Entitäten gelesen oder geschaltet wurden.
 
+## Modell testen
+
+**In ChatHA:** Unten neben der Modellauswahl auf **Modell testen** klicken. ChatHA prüft nacheinander Ollama-Server, Modell, Antwort, Tool-Calling und Home-Assistant-API und zeigt, was nicht klappt.
+
+**Im Protokoll:** Nach jedem Start steht im Reiter **Protokoll** entweder `Ollama OK` mit den gefundenen Modellen oder `Ollama NOT reachable`.
+
+**Mit `curl`** von einem Rechner im selben Netz, IP und Modellname anpassen. Vorhandene Modelle auflisten:
+
+```bash
+curl http://192.168.1.10:11434/api/tags
+```
+
+Eine Antwort erzeugen:
+
+```bash
+curl http://192.168.1.10:11434/api/chat -d '{"model":"qwen3","stream":false,"messages":[{"role":"user","content":"Antworte nur mit OK."}]}'
+```
+
+Tool-Calling prüfen. Klappt es, enthält die Antwort `tool_calls`:
+
+```bash
+curl http://192.168.1.10:11434/api/chat -d '{"model":"qwen3","stream":false,"messages":[{"role":"user","content":"Wie warm ist es im Wohnzimmer? Nutze das Werkzeug."}],"tools":[{"type":"function","function":{"name":"get_temperature","description":"Temperatur eines Raums","parameters":{"type":"object","properties":{"room":{"type":"string"}},"required":["room"]}}}]}'
+```
+
+Klappt `curl` nur direkt auf dem Ollama-Rechner, lauscht Ollama nur lokal. Dann dort `OLLAMA_HOST=0.0.0.0` setzen und Ollama neu starten.
+
 ## Aktualisieren
 
 Bei Installation aus GitHub zeigt Home Assistant neue Versionen automatisch im App-Store an. Bei lokaler Installation die Dateien im Ordner `addons/ki_chat` ersetzen und **Nach Updates suchen** wählen.

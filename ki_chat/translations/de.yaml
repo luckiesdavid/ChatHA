@@ -1,0 +1,23 @@
+configuration:
+  ollama_host:
+    name: Ollama-Adresse
+    description: >-
+      Private IPv4-Adresse des Ollama-Servers. Test im Terminal (IP anpassen), listet alle Modelle auf:
+      curl http://192.168.1.10:11434/api/tags
+  ollama_port:
+    name: Ollama-Port
+    description: >-
+      Normalerweise 11434. Nach dem Speichern und Neustarten steht im Protokoll „Ollama OK“ oder „Ollama NOT reachable“.
+      Ausführlicher Test: In ChatHA unten auf „Modell testen“ tippen.
+  timeout:
+    name: Zeitlimit
+    description: Maximale Wartezeit pro Frage in Sekunden (15 bis 180).
+  ha_mcp_agent:
+    name: HA-Konversationsagent
+    description: Nur für den Modus HA-MCP. Entitäts-ID, zum Beispiel conversation.home_assistant.
+  ha_tool_actions:
+    name: Geräte schalten erlauben
+    description: Im Modus „Ollama + HA-Werkzeuge“ darf das Modell Geräte schalten. Ausgeschaltet kann es nur lesen.
+  ha_tool_edit_automations:
+    name: Änderungen an Automationen vorschlagen
+    description: Das Modell darf Änderungen vorschlagen. Gespeichert wird erst nach deinem Klick auf „Übernehmen“.

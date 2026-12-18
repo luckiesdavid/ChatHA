@@ -92,7 +92,7 @@ summary::-webkit-details-marker{display:none}
 summary ha-icon{--mdc-icon-size:14px}
 details[open] summary ha-icon{transform:rotate(180deg)}
 #modelDetails{position:absolute;right:12px;top:calc(100% + 5px);width:min(340px,95%);white-space:pre-line;overflow-wrap:anywhere;line-height:1.9;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--base);box-shadow:0 8px 32px #0002;max-height:45vh;overflow:auto}
-#modelDetails::first-line{font-weight:600}
+#modelText::first-line{font-weight:600}#testResult{border-bottom:1px solid var(--line);padding-bottom:9px;margin-bottom:9px;line-height:1.7}#testResult .ok{color:#1fa583}#testResult .bad{color:#d25550}#test{font-size:12px;padding:3px 10px;border:1px solid var(--line)}
 #body{flex:1;overflow:auto;padding:24px;min-height:0}
 article,footer,#info{width:100%;max-width:808px;margin:0 auto}
 article{overflow-wrap:anywhere;white-space:pre-wrap;padding-bottom:30px;font-size:15px;line-height:1.65}
@@ -120,9 +120,10 @@ footer{flex-direction:column;padding:8px 20px max(12px,env(safe-area-inset-botto
 .composer{align-items:flex-end;gap:8px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:16px;padding:10px 11px 10px 15px;box-shadow:0 3px 14px #0000000a}
 .composer:focus-within{border-color:var(--teal)}
 textarea{flex:1;font-size:15px;resize:none;min-height:34px;max-height:32vh;overflow-y:auto;outline:none!important;padding:5px 0}
-.meta{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}.meta small{margin:0}.meta button,.stop{font-size:12px;padding:2px 8px;color:var(--dim);border:1px solid var(--line)}.stop{margin-top:10px}.live{display:flex;align-items:center;gap:9px;color:var(--dim);font-size:13px}.live i{width:14px;height:14px;flex:none;border:2px solid var(--line);border-top-color:var(--teal);border-radius:50%;animation:spin .9s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.live i{animation-duration:4s}}.log summary::before,.calls summary::before{content:"▸"}.log[open] summary::before,.calls[open] summary::before{content:"▾"}.log{margin:6px 0 10px;font-size:12px;color:var(--dim)}.log summary{justify-content:flex-start;width:fit-content}.log div{white-space:pre-wrap;max-height:240px;overflow:auto;padding:8px 11px;margin-top:4px;border-left:2px solid var(--line);background:var(--soft);line-height:1.5}
+.meta{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}.meta small{margin:0}.meta button{font-size:12px;padding:2px 8px;color:var(--dim);border:1px solid var(--line)}#working{display:flex;align-items:center;gap:10px;width:100%;padding:7px 8px 7px 14px;border-radius:12px;background:var(--mint);font-size:13px;min-height:40px}#working i{width:15px;height:15px;flex:none;border:2px solid var(--line);border-top-color:var(--teal);border-radius:50%;animation:spin .9s linear infinite}#workText{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}#stop{padding:3px 12px;background:var(--base);border:1px solid var(--line)}#stop:hover{color:#d25550}
+.live{display:flex;align-items:center;gap:9px;color:var(--dim);font-size:13px}.live i{width:14px;height:14px;flex:none;border:2px solid var(--line);border-top-color:var(--teal);border-radius:50%;animation:spin .9s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.live i{animation-duration:4s}}.log summary::before,.calls summary::before{content:"▸"}.log[open] summary::before,.calls[open] summary::before{content:"▾"}.log{margin:6px 0 10px;font-size:12px;color:var(--dim)}.log summary{justify-content:flex-start;width:fit-content}.log div{white-space:pre-wrap;max-height:240px;overflow:auto;padding:8px 11px;margin-top:4px;border-left:2px solid var(--line);background:var(--soft);line-height:1.5}
 .proposal{white-space:normal;margin-top:14px;padding:13px 15px;border:1px solid var(--line);border-radius:12px;font-size:14px}.proposal p{margin:4px 0 8px}.proposal h4{margin:12px 0 4px;font:600 12px ui-monospace,monospace}.diff{font:12px/1.55 ui-monospace,monospace;white-space:pre-wrap;max-height:320px;overflow:auto;border:1px solid var(--line);border-radius:8px}.diff div{padding:0 9px}.diff .old{background:#d2555026}.diff .new{background:#19b39c26}.warn{color:#c0702f}.proposal .act{margin-top:12px;border:1px solid var(--line)}.proposal .apply{background:var(--teal);color:#fff}.proposal .apply:hover{background:#096e65}
-.calls{margin-top:8px;font-size:12px;color:var(--dim)}.calls summary{justify-content:flex-start;width:fit-content}.calls div{white-space:pre-line;padding:4px 8px;border-left:2px solid var(--line);margin-top:4px}.stop:hover{color:#d25550}article a{color:var(--teal);text-decoration:underline}
+.calls{margin-top:8px;font-size:12px;color:var(--dim)}.calls summary{justify-content:flex-start;width:fit-content}.calls div{white-space:pre-line;padding:4px 8px;border-left:2px solid var(--line);margin-top:4px}article a{color:var(--teal);text-decoration:underline}
 #send{background:var(--teal);color:white;border-radius:10px;width:34px;height:34px}
 #send:hover{background:#096e65}
 #send ha-icon{--mdc-icon-size:20px}
@@ -140,18 +141,18 @@ footer small{text-align:center;font-size:11px}
 <button class="icon" hidden id="rename" title="Umbenennen" aria-label="Umbenennen"><ha-icon icon="mdi:pencil-outline"></ha-icon></button>
 <button class="icon" hidden id="del" title="Löschen" aria-label="Löschen"><ha-icon icon="mdi:trash-can-outline"></ha-icon></button>
 <div class="status"><div id="agent"><span id="agentName"></span><span id="agentStatus" role="status"></span><span id="elapsed" role="timer"></span></div>
-<details id="models"><summary><span id="modelSummary">PGX · Lade Modellstatus …</span><ha-icon icon="mdi:chevron-down"></ha-icon></summary><div id="modelDetails"></div></details></div></header>
+<details id="models"><summary><span id="modelSummary">PGX · Lade Modellstatus …</span><ha-icon icon="mdi:chevron-down"></ha-icon></summary><div id="modelDetails"><div id="testResult" hidden></div><div id="modelText"></div></div></details></div></header>
 <div id="body"></div><div id="info" role="status"></div>
-<footer><div class="composer"><textarea rows="2" maxlength="24000" placeholder="Nachricht schreiben …" aria-label="Nachricht"></textarea>
+<footer><div id="working" hidden><i></i><span id="workText"></span><button id="stop">Stopp</button></div><div class="composer"><textarea rows="2" maxlength="24000" placeholder="Nachricht schreiben …" aria-label="Nachricht"></textarea>
 <button id="send" class="icon" title="Senden" aria-label="Senden"><ha-icon icon="mdi:arrow-up"></ha-icon></button></div>
 <div class="choices"><select id="mode" aria-label="Chatmodus"><option value="tools" selected>Ollama + HA-Werkzeuge</option><option value="ollama">Ollama direkt</option><option value="ha">HA-MCP</option></select>
-<select id="ollama" aria-label="Ollama-Modell" hidden></select></div></footer></section></main>
+<select id="ollama" aria-label="Ollama-Modell" hidden></select><button id="test" hidden>Modell testen</button></div></footer></section></main>
 `
     const $=this.$=s=>this.shadowRoot.querySelector(s)
     const mobile=()=>matchMedia('(max-width:760px)').matches
     $('aside').hidden=mobile()
     $('#menu').onclick=()=>{$('aside').hidden=!$('aside').hidden}
-    $('section').onclick=e=>{if(!e.composedPath().includes($('#models')))$('#models').open=false;if(mobile()&&!e.composedPath().includes($('#menu'))) $('aside').hidden=true}
+    $('section').onclick=e=>{if(![$('#models'),$('#test')].some(x=>e.composedPath().includes(x)))$('#models').open=false;if(mobile()&&!e.composedPath().includes($('#menu'))) $('aside').hidden=true}
     this.onkeydown=e=>{if(e.key==='Escape'){$('#models').open=false;if(mobile())$('aside').hidden=true}}
     $('#new').onclick=()=>this.open('')
     $('#refresh').onclick=()=>this.request('list')
@@ -163,6 +164,13 @@ footer small{text-align:center;font-size:11px}
     $('#send').onclick=()=>{
       const text=$('textarea').value.trim()
       if(text&&!this.busy)this.request('send',{text,model:$('#ollama').value,mode:$('#mode').value})
+    }
+    $('#test').onclick=()=>this.testModel()
+    $('#stop').onclick=async()=>{
+      const key=this.key
+      this.stopping=key;this.renderWorking()
+      try{const d=await fetchJSON('chat',{op:'cancel',chat:key});if(d.code)throw d}
+      catch(e){this.stopping=null;this.renderWorking();$('#info').textContent=e.message||String(e)}
     }
     $('textarea').oninput=()=>this.resize()
     $('textarea').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!mobile()){e.preventDefault();$('#send').click()}}
@@ -191,8 +199,29 @@ footer small{text-align:center;font-size:11px}
         this.modelTimer=setTimeout(()=>this.pollModels(),this.pending?.size?8000:30000)
     }
   }
+  async testModel(){
+    const $=this.$,box=$('#testResult'),model=$('#ollama').value
+    const show=(text,cls)=>{const d=document.createElement('div');d.textContent=text;if(cls)d.className=cls;box.append(d)}
+    const render=(state,note)=>{
+      box.replaceChildren();show('Test · '+(model||'kein Modell'))
+      for(const r of state.rows)show((r.ok?'✓ ':'✗ ')+r.label+': '+r.detail,r.ok?'ok':'bad')
+      if(state.running)show('… '+state.running)
+      if(note)show(note,'bad')
+    }
+    let state={running:'Start',rows:[]},errors=0
+    this.testing=true;this.updateAgent();box.hidden=false;$('#models').open=true;render(state)
+    try{
+      const started=await fetchJSON('chat',{op:'test',model})
+      if(started.code)throw Error(started.message)
+      while(state.running&&this.isConnected){
+        await new Promise(done=>setTimeout(done,700))
+        try{state=await fetchJSON('test');errors=0;render(state)}catch(e){if(++errors>4)throw e}
+      }
+    }catch(e){render({...state,running:null},e.message||String(e))}
+    finally{this.testing=false;this.updateAgent()}
+  }
   renderModels(data){
-    const $=this.$, summary=$('#modelSummary'), details=$('#modelDetails')
+    const $=this.$, summary=$('#modelSummary'), details=$('#modelText')
     const gb=n=>(n/1e9).toLocaleString('de-DE',{maximumFractionDigits:1})+' GB'
     const models=data?.models
     if(data?.status!=='ok'||!Array.isArray(models)){
@@ -241,7 +270,7 @@ footer small{text-align:center;font-size:11px}
   }
   startTimer(){
     clearInterval(this.timer)
-    const tick=()=>{this.$('#elapsed').textContent=Math.floor((performance.now()-this.sentAt)/1000)+' s'}
+    const tick=()=>{this.$('#elapsed').textContent=Math.floor((performance.now()-this.sentAt)/1000)+' s';this.renderWorking()}
     tick()
     this.timer=setInterval(tick,1000)
   }
@@ -258,7 +287,8 @@ footer small{text-align:center;font-size:11px}
     select.value=id
     const direct=$('#mode').value!=='ha', tools=$('#mode').value==='tools'
     const available=direct?!!id&&this.h.connected:true
-    select.hidden=!direct
+    select.hidden=$('#test').hidden=!direct
+    $('#test').disabled=!!this.testing||!!this.busy||!!this.pending?.size
     let state='ready', label=tools?'Ollama + HA bereit':direct?'Ollama bereit':'HA-Agent ausgewählt'
     if(this.otherRequest||this.pending?.has(this.key)||this.sentAt!=null){state='waiting';label='Anfrage läuft'}
     else if(!available){state='error';label='Ollama nicht verfügbar'}
@@ -283,6 +313,7 @@ footer small{text-align:center;font-size:11px}
     $('#rename').disabled=$('#del').disabled=!!this.busy||blocked
     select.disabled=!!this.busy||!select.length
     $('#mode').disabled=!!this.busy||blocked
+    this.renderWorking()
   }
   scheduleList(){
     clearTimeout(this.retryList)
@@ -294,7 +325,7 @@ footer small{text-align:center;font-size:11px}
     const $=this.$, origin=this.key, field=$('textarea')
     clearTimeout(this.retryList)
     this.busy=true
-    if(!this.otherRequest)$('#info').textContent=op==='send'?'':'Lade …'
+    if(!this.otherRequest&&(op!=='list'||!this.loaded))$('#info').textContent=op==='send'?'':op==='list'?'Lade …':'Speichere …'
     if(op==='send'){
       this.sentAt=performance.now()
       this.startTimer()
@@ -328,7 +359,7 @@ footer small{text-align:center;font-size:11px}
         this.list()
         this.sendFailed=false
         $('#info').textContent='Eine Anfrage läuft. Der Verlauf aktualisiert sich automatisch. Dein Entwurf bleibt erhalten.'
-      }else{
+      }else if(op!=='list'||e.code!=='limit'){
         if(op==='send'&&e.code!=='limit')this.sendFailed=true
         $('#info').textContent=(e.message||String(e))+(op==='send'&&e.code!=='limit'?' Vor erneutem Senden aktualisieren.':'')
       }
@@ -386,10 +417,10 @@ footer small{text-align:center;font-size:11px}
     box.replaceChildren()
     if(!c){
       box.innerHTML='<div class="empty"><span class="mark"><ha-icon icon="mdi:creation"></ha-icon></span><h2>Was möchtest du wissen?</h2></div>'
-      for(const [i,q] of [airQuestion,'Welche NSPanel-Blueprints sind aktiv? Nur prüfen.','Liste meine Dashboards auf.'].entries()){
+      for(const [i,q] of [airQuestion,'Welche NSPanel-Blueprints sind aktiv? Nur prüfen.','Welche Lichter sind gerade an?'].entries()){
         const b=document.createElement('button');const icon=document.createElement('ha-icon')
-        icon.icon=['mdi:lightning-bolt-outline','mdi:layers-outline','mdi:view-dashboard-outline'][i]
-        b.append(icon,q);b.onclick=()=>{$('textarea').value=i===0?airPrompt:q;$('#mode').value=i===0?'tools':'ha';this.resize();this.updateAgent();$('textarea').focus()};$('.empty').append(b)
+        icon.icon=['mdi:lightning-bolt-outline','mdi:layers-outline','mdi:creation'][i]
+        b.append(icon,q);b.onclick=()=>{$('textarea').value=i===0?airPrompt:q;this.resize();this.updateAgent();$('textarea').focus()};$('.empty').append(b)
       }
     }else for(const t of c.turns){
       const a=document.createElement('article')
@@ -400,7 +431,7 @@ footer small{text-align:center;font-size:11px}
         const live=document.createElement('div'),phase=document.createElement('span')
         live.className='live';live.append(document.createElement('i'),phase)
         const log=document.createElement('details'),head=document.createElement('summary'),steps=document.createElement('div')
-        log.className='log';log.open=!!this.showLog;head.textContent='Zwischenschritte'
+        log.className='log';log.open=this.showLog!==false;head.textContent='Zwischenschritte'
         log.ontoggle=()=>{if(log.isConnected)this.showLog=log.open;steps.scrollTop=steps.scrollHeight}
         log.append(head,steps)
         this.streamBox=document.createElement('div')
@@ -408,16 +439,6 @@ footer small{text-align:center;font-size:11px}
         a.append(live,log,this.streamBox)
         this.live={phase,log,steps}
         this.renderStream()
-        if(t.mode==='ollama'||t.mode==='tools'){
-          const stop=document.createElement('button')
-          stop.className='stop';stop.textContent='Antwort stoppen'
-          stop.onclick=async()=>{
-            stop.disabled=true
-            try{const d=await fetchJSON('chat',{op:'cancel',chat:id});if(d.code)throw d}
-            catch(e){$('#info').textContent=e.message||String(e);stop.disabled=false}
-          }
-          a.append(stop)
-        }
       }else if(failedTurn(t)){
         const error=document.createElement('div')
         error.className='failure'
@@ -438,7 +459,6 @@ footer small{text-align:center;font-size:11px}
             field.focus()
           }
           error.append(edit)
-          if(air)edit.addEventListener('click',()=>{$('#mode').value='tools';this.updateAgent()})
         }
       }else{
         this.format(a,t.answer)
@@ -475,6 +495,18 @@ footer small{text-align:center;font-size:11px}
     box.scrollTop=c?box.scrollHeight:0
     this.watchStream()
   }
+  renderWorking(){
+    const $=this.$,pending=!!this.pending?.has(this.key),active=pending||this.sentAt!=null
+    $('#working').hidden=!active
+    if(!active){this.stopping=null;return}
+    const stopping=this.stopping===this.key&&pending
+    const phase=stopping?'Wird gestoppt …':pending?this.streamState?.phase||'Warte auf Antwort …':'Anfrage wird gesendet …'
+    const seconds=$('#elapsed').textContent
+    const text=phase+(seconds?' · '+seconds:'')
+    if($('#workText').textContent!==text)$('#workText').textContent=text
+    $('#stop').hidden=!pending||this.chats[this.key]?.turns.at(-1)?.mode==='ha'
+    $('#stop').disabled=stopping
+  }
   renderStream(){
     const {text='',phase='Warte auf Antwort …',log=''}=this.streamState||{}, {phase:label,log:details,steps}=this.live
     if(label.textContent!==phase)label.textContent=phase
@@ -485,6 +517,7 @@ footer small{text-align:center;font-size:11px}
       if(atEnd)steps.scrollTop=steps.scrollHeight
     }
     this.streamBox.textContent=text
+    this.renderWorking()
   }
   proposal(p){
     const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e}
@@ -512,8 +545,7 @@ footer small{text-align:center;font-size:11px}
     return card
   }
   closeStream(){
-    this.stream?.close()
-    this.stream=null
+    clearTimeout(this.streamTimer)
     this.streamKey=null
     this.streamState=null
   }
@@ -526,20 +558,23 @@ footer small{text-align:center;font-size:11px}
     if(this.streamKey===key)return
     this.closeStream()
     this.streamKey=key
-    const stream=this.stream=new EventSource('./stream/'+key)
-    stream.onmessage=event=>{
-      if(this.stream!==stream||!this.streamBox)return
-      this.streamState=JSON.parse(event.data)
-      const box=this.$('#body')
-      const atEnd=box.scrollHeight-box.scrollTop-box.clientHeight<80
-      this.renderStream()
-      if(atEnd)box.scrollTop=box.scrollHeight
-    }
-    stream.addEventListener('done',()=>{
-      this.closeStream()
-      this.request('list')
-    })
-    stream.onerror=()=>this.closeStream()
+    this.pollStream(key)
+  }
+  async pollStream(key){
+    let wait=500
+    try{
+      const data=await fetchJSON('progress/'+key+'/'+(this.streamState?.sequence??0))
+      if(this.streamKey!==key)return
+      if(data.done){
+        if(!this.busy){this.closeStream();this.request('list');return}
+      }else if('log' in data||'phase' in data){
+        this.streamState=data
+        const box=this.$('#body'),atEnd=box.scrollHeight-box.scrollTop-box.clientHeight<80
+        if(this.streamBox)this.renderStream()
+        if(atEnd)box.scrollTop=box.scrollHeight
+      }
+    }catch{wait=2000}
+    if(this.streamKey===key&&this.isConnected)this.streamTimer=setTimeout(()=>this.pollStream(key),wait)
   }
   format(a,text){
     const tick=String.fromCharCode(96)
