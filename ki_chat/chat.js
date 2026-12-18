@@ -72,7 +72,7 @@ input{width:100%;color:var(--primary-text-color)}
 .caption{font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:600;color:var(--dim);margin:0 9px 7px}
 .name{display:block;text-align:left;width:100%;margin-bottom:3px;padding:8px 10px}
 .name,header b,#agentName,#modelSummary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.choices{display:flex;gap:12px;align-items:center;color:var(--dim);font-size:12px;flex-wrap:wrap}.choices select{max-width:min(100%,360px)}.choices label{display:flex;align-items:center;gap:5px}.choices input{width:auto}.stream{white-space:pre-wrap;overflow-wrap:anywhere}.tokens{margin-top:8px}small,#info{display:block;color:var(--dim);font-size:12px}
+.stream{white-space:pre-wrap;overflow-wrap:anywhere}.tokens{margin-top:8px}small,#info{display:block;color:var(--dim);font-size:12px}
 .name small{font-size:11px;margin-top:3px}
 header{border-bottom:1px solid var(--line);padding:9px 18px 9px 10px;gap:3px;position:relative;z-index:1}
 header b{flex:1;margin:0 6px;font-weight:600}
@@ -93,7 +93,7 @@ summary ha-icon{--mdc-icon-size:14px}
 details[open] summary ha-icon{transform:rotate(180deg)}
 #modelDetails{position:absolute;right:12px;top:calc(100% + 5px);width:min(340px,95%);white-space:pre-line;overflow-wrap:anywhere;line-height:1.9;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--base);box-shadow:0 8px 32px #0002;max-height:45vh;overflow:auto}
 #modelDetails::first-line{font-weight:600}
-header #mode{flex:none;max-width:210px;font-size:12px;border:1px solid var(--line);padding:5px 8px;margin-left:6px}
+.pick{display:flex;flex-direction:column;gap:4px;flex:none;width:186px;margin-left:6px}.pick select{width:100%;font-size:12px;border:1px solid var(--line);padding:3px 8px;text-overflow:ellipsis}
 #body{flex:1;overflow:auto;padding:24px;min-height:0}
 article,footer,#info{width:100%;max-width:808px;margin:0 auto}
 article{overflow-wrap:anywhere;white-space:pre-wrap;padding-bottom:30px;font-size:15px;line-height:1.65}
@@ -130,7 +130,7 @@ textarea{flex:1;font-size:15px;resize:none;min-height:34px;max-height:32vh;overf
 #send ha-icon{--mdc-icon-size:20px}
 footer small{text-align:center;font-size:11px}
 #info{padding:0 22px}
-@container(max-width:540px){header{padding:8px 6px;flex-wrap:wrap;row-gap:6px}header b{flex:1 1 calc(100% - 135px)}header #mode{max-width:46%;margin:0}.status{flex:1 1 40%;max-width:none;margin:0}#agentStatus{display:none}#body{padding:14px}footer{padding-inline:12px}textarea{font-size:16px}.empty button{padding-inline:4px}}
+@container(max-width:540px){header{padding:8px 6px;flex-wrap:wrap;row-gap:6px}header b{flex:1 1 calc(100% - 135px)}.pick{width:46%;margin:0}.status{flex:1 1 40%;max-width:none;margin:0}#agentStatus{display:none}#body{padding:14px}footer{padding-inline:12px}textarea{font-size:16px}.empty button{padding-inline:4px}}
 @media(max-width:760px){aside{position:absolute;inset:0 auto 0 0;z-index:2;width:min(280px,86%);box-shadow:0 0 0 100vw #0004}.icon{width:36px;height:36px}}
 </style>
 <main><aside hidden><div class="row"><button id="new"><ha-icon icon="mdi:plus"></ha-icon>Neuer Chat</button>
@@ -141,13 +141,13 @@ footer small{text-align:center;font-size:11px}
 <button class="icon" id="menu" title="Chats ein- oder ausblenden" aria-label="Chats"><ha-icon icon="mdi:dock-left"></ha-icon></button><b>ChatHA</b>
 <button class="icon" hidden id="rename" title="Umbenennen" aria-label="Umbenennen"><ha-icon icon="mdi:pencil-outline"></ha-icon></button>
 <button class="icon" hidden id="del" title="Löschen" aria-label="Löschen"><ha-icon icon="mdi:trash-can-outline"></ha-icon></button>
-<select id="mode" aria-label="Chatmodus"><option value="tools" selected>Ollama + HA-Werkzeuge</option><option value="ollama">Ollama direkt</option><option value="ha">HA-MCP</option></select>
+<div class="pick"><select id="mode" aria-label="Chatmodus"><option value="tools" selected>Ollama + HA-Werkzeuge</option><option value="ollama">Ollama direkt</option><option value="ha">HA-MCP</option></select>
+<select id="ollama" aria-label="Ollama-Modell" hidden></select></div>
 <div class="status"><div id="agent"><span id="agentName"></span><span id="agentStatus" role="status"></span><span id="elapsed" role="timer"></span></div>
 <details id="models"><summary><span id="modelSummary">PGX · Lade Modellstatus …</span><ha-icon icon="mdi:chevron-down"></ha-icon></summary><div id="modelDetails"></div></details></div></header>
 <div id="body"></div><div id="info" role="status"></div>
 <footer><div id="working" hidden><i></i><span id="workText"></span><button id="stop">Stopp</button></div><div class="composer"><textarea rows="2" maxlength="24000" placeholder="Nachricht schreiben …" aria-label="Nachricht"></textarea>
-<button id="send" class="icon" title="Senden" aria-label="Senden"><ha-icon icon="mdi:arrow-up"></ha-icon></button></div>
-<div class="choices"><select id="ollama" aria-label="Ollama-Modell" hidden></select></div></footer></section></main>
+<button id="send" class="icon" title="Senden" aria-label="Senden"><ha-icon icon="mdi:arrow-up"></ha-icon></button></div></footer></section></main>
 `
     const $=this.$=s=>this.shadowRoot.querySelector(s)
     const mobile=()=>matchMedia('(max-width:760px)').matches

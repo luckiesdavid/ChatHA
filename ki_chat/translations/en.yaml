@@ -29,3 +29,8 @@ configuration:
   test_model:
     name: Model to test
     description: Exact name as in Ollama, for example qwen4:35b-a3b. The log lists the available names after each start.
+  model_notes:
+    name: Notes for the model
+    description: >-
+      Knowledge about your home, one note per entry: what a sensor means and how to calculate values.
+      Used in the mode "Ollama + HA-Werkzeuge". Example: PV production today = sensor.pv_all_energie_daily in kWh.

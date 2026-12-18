@@ -65,6 +65,7 @@ Im Reiter **Konfiguration** der App:
 | `ha_tool_edit_automations` | `true`: Das Modell darf Änderungen an Automationen vorschlagen. Gespeichert wird erst nach Klick auf **Übernehmen**. Standard: `false` |
 | `model_test` | `true`: Testet beim Start das Modell aus `test_model`. Standard: `false` |
 | `test_model` | Name des zu testenden Modells, z. B. `qwen4:35b-a3b` |
+| `model_notes` | Hinweise für das Modell, einer pro Eintrag, z. B. `PV heute = sensor.pv_all_energie_daily in kWh`. Den mitgelieferten Autarkie-Hinweis an eigene Sensoren anpassen |
 
 Die Entitäts-ID des Agenten steht unter **Einstellungen → Sprachassistenten** oder in der Entitätsliste mit dem Präfix `conversation.`.
 
@@ -73,7 +74,7 @@ Die Entitäts-ID des Agenten steht unter **Einstellungen → Sprachassistenten**
 1. Im Reiter **Info** auf **Starten** klicken.
 2. **In der Seitenleiste anzeigen** einschalten.
 3. Im Reiter **Protokoll** steht nach erfolgreichem Start `ChatHA ready on ingress port 8099`. Fehlt `users.json` oder ist die Ollama-Adresse nicht privat, steht dort der Fehler.
-4. ChatHA über die Seitenleiste öffnen, oben rechts den Modus (vorausgewählt: **Ollama + HA-Werkzeuge**) und unten ein Modell wählen.
+4. ChatHA über die Seitenleiste öffnen, oben rechts den Modus (vorausgewählt: **Ollama + HA-Werkzeuge**) und direkt darunter ein Modell wählen.
 5. Zum Testen zum Beispiel fragen: „Wie warm ist es im Wohnzimmer?“ Unter der Antwort zeigt „Werkzeugaufrufe“, welche Entitäten gelesen oder geschaltet wurden.
 
 ## Modell testen

@@ -1,6 +1,6 @@
 name: ChatHA
 slug: ki_chat
-version: "2.8.2"
+version: "2.9.0"
 description: Privater Chat mit Ollama, eigenen HA-Werkzeugen und HA-Konversationsagenten
 arch:
   - amd64
@@ -26,6 +26,8 @@ options:
   ha_tool_edit_automations: false
   model_test: false
   test_model: "qwen4:35b-a3b"
+  model_notes:
+    - "Autarkie heute in Prozent = 100 * (1 - sensor.energy_import_daily / sensor.energy_consumption_daily). Netzbezug heute = sensor.energy_import_daily, Hausverbrauch heute = sensor.energy_consumption_daily, beide in kWh."
 schema:
   ollama_host: str
   ollama_port: "int(1,65535)"
@@ -35,3 +37,5 @@ schema:
   ha_tool_edit_automations: bool
   model_test: bool
   test_model: str
+  model_notes:
+    - str

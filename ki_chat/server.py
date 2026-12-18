@@ -832,25 +832,43 @@ def direct_response(job, model, messages, conn_key):
 TOOL_PROMPT = (
     " You control Home Assistant only through the given tools. Use them for every question about current or past "
     "device states, sensors or energy values, and never guess values. Search for entities when you do not know the "
-    "exact entity_id. Perform actions only when the user asked for them, and afterwards say exactly what you did. "
+    "exact entity_id. If no entity holds the requested value, calculate it from related ones, for example daily energy "
+    "counters, and state the formula. Do not repeat similar searches. Perform actions only when the user asked for them, and afterwards say exactly what you did. "
     "If a tool returns an error, say so instead of claiming success.")
+FINAL_PROMPT = (
+    "No more tool calls are possible. Answer my question now in my language, using only the tool results above. "
+    "Give the values you found with their entity IDs, calculate only from those values, and say clearly what is missing.")
 EDIT_PROMPT = (
     " To change an automation, read it first and then call propose_automation_change. You cannot save changes yourself. "
     "Never say that an automation was changed; say that a proposal is waiting for the user's confirmation below the answer.")
 
 
+def notes_prompt():
+    """Notes about this home from the app configuration."""
+    notes = OPTIONS.get("model_notes") or []
+    notes = [" ".join(str(note).split()) for note in (notes if isinstance(notes, list) else [notes])]
+    text = "\n".join("- " + note for note in notes if note)[:4000]
+    return ("\nNotes from the user about this home. When one fits the question, use its entities and formulas directly "
+            "instead of searching:\n" + text + "\n") if text else ""
+
+
 def tools_response(job, model, messages, conn_key):
     deadline = time.monotonic() + OPTIONS["timeout"]
-    messages = with_time(messages, TOOL_PROMPT + (EDIT_PROMPT if edits_allowed() else ""))
+    messages = with_time(messages, TOOL_PROMPT + (EDIT_PROMPT if edits_allowed() else "") + notes_prompt())
     totals = dict.fromkeys(("prompt_eval_count", "eval_count", "eval_duration"), 0)
     used, proposals = [], []
     specs = tool_specs()
     try:
-        for _ in range(MAX_ROUNDS):
-            text, metrics, truncated, calls = ollama_pass(job, model, messages, deadline, conn_key, specs)
+        for step in range(MAX_ROUNDS + 1):
+            # Last step, or time running out: answer from what was found instead of discarding it.
+            final = bool(used) and (step == MAX_ROUNDS or deadline - time.monotonic() < OPTIONS["timeout"] / 4)
+            if final:
+                messages.append({"role": "user", "content": FINAL_PROMPT})
+                publish(job, text="", phase="Antwort wird zusammengefasst …")
+            text, metrics, truncated, calls = ollama_pass(job, model, messages, deadline, conn_key, None if final else specs)
             for key in totals:
                 totals[key] += metrics[key]
-            if not calls:
+            if final or not calls:
                 if not usable_answer(text):
                     raise Limit("Ollama hat keinen Antworttext geliefert.")
                 return {"answer": text, "tokens": totals, "truncated": truncated, "tools": used,

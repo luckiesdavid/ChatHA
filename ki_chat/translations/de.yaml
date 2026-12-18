@@ -30,3 +30,8 @@ configuration:
   test_model:
     name: Zu testendes Modell
     description: Genauer Name wie in Ollama, zum Beispiel qwen4:35b-a3b. Die vorhandenen Namen stehen nach dem Start im Protokoll.
+  model_notes:
+    name: Hinweise für das Modell
+    description: >-
+      Wissen über dein Zuhause, ein Hinweis pro Eintrag: welcher Sensor was bedeutet und wie sich Werte berechnen.
+      Gilt im Modus „Ollama + HA-Werkzeuge“. Beispiel: PV-Erzeugung heute = sensor.pv_all_energie_daily in kWh.

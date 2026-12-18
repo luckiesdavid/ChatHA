@@ -24,7 +24,7 @@ Die interne App-ID bleibt local_ki_chat. Der Name in der Seitenleiste lautet Cha
 
 ## Chatmodus
 
-Der Modus lässt sich oben rechts neben dem Modellstatus wählen. Vorausgewählt ist „Ollama + HA-Werkzeuge“, eine andere Auswahl merkt sich der Browser. HA-MCP nutzt den konfigurierten HA-Konversationsagenten über die Home-Assistant-API. Der Agent entscheidet anhand seiner eigenen Werkzeuge, wann HA-MCP aufgerufen wird. Die Option `ha_mcp_agent` bezeichnet seine Entitäts-ID. Home Assistant liefert die fertige Antwort zurück.
+Der Modus lässt sich oben rechts neben dem Modellstatus wählen, das Ollama-Modell direkt darunter. Vorausgewählt ist „Ollama + HA-Werkzeuge“, eine andere Auswahl merkt sich der Browser. HA-MCP nutzt den konfigurierten HA-Konversationsagenten über die Home-Assistant-API. Der Agent entscheidet anhand seiner eigenen Werkzeuge, wann HA-MCP aufgerufen wird. Die Option `ha_mcp_agent` bezeichnet seine Entitäts-ID. Home Assistant liefert die fertige Antwort zurück.
 
 Wähle „Ollama direkt“, um im selben Verlauf ein lokales Modell auszuwählen. Dieser Modus zeigt den Antworttext laufend an. Nach Abschluss zeigt ChatHA Eingabe- und Ausgabetokens sowie die Generierungsgeschwindigkeit. HA-Werkzeuge stehen in diesem Modus nicht bereit. Das Ausgabelimit für direkte Ollama-Aufrufe liegt bei 4.096 Tokens. Eine laufende Ollama-Antwort lässt sich mit „Stopp“ abbrechen. Der bis dahin erzeugte Text bleibt als gestoppte Antwort im Verlauf. Bei Modellen mit Denkphase zeigt ChatHA „Modell denkt nach …“, bis Antworttext kommt. Während des Wartens zeigt eine Leiste über dem Eingabefeld den aktuellen Schritt und die verstrichene Zeit. Außerdem lassen sich unter „Zwischenschritte“ der Denktext, die Werkzeugaufrufe und der Anfang der Werkzeugergebnisse live mitlesen. Diese Zwischenschritte werden nicht gespeichert. Antworten im HA-MCP-Modus lassen sich nicht stoppen, weil Home Assistant sie selbst ausführt.
 
@@ -42,7 +42,9 @@ In diesem Modus braucht ChatHA nur Ollama. Das gewählte Modell bekommt fünf We
 
 Mit der Option `ha_tool_actions: false` bietet ChatHA nur die vier Lesewerkzeuge an. Das Modell muss Tool-Calling unterstützen, zum Beispiel Qwen 3 oder Llama 3.1 und neuer. Ein Modell ohne Tool-Unterstützung meldet einen Ollama-Fehler.
 
-Pro Frage sind bis zu acht Werkzeugrunden mit je höchstens fünf Aufrufen möglich. Unter jeder Antwort zeigt ChatHA die ausgeführten Werkzeugaufrufe. Auch bei Fehlern oder nach dem Stoppen bleibt die Liste sichtbar, damit du prüfen kannst, was ausgeführt wurde. Das Zeitlimit `timeout` gilt für die ganze Frage einschließlich aller Werkzeugrunden. Die Uhrzeit im Prompt folgt der Zeitzone von Home Assistant.
+Pro Frage sind bis zu acht Werkzeugrunden mit je höchstens fünf Aufrufen möglich. Danach, oder wenn die Zeit knapp wird, antwortet das Modell mit dem, was es bis dahin gefunden hat. Unter jeder Antwort zeigt ChatHA die ausgeführten Werkzeugaufrufe. Auch bei Fehlern oder nach dem Stoppen bleibt die Liste sichtbar, damit du prüfen kannst, was ausgeführt wurde. Das Zeitlimit `timeout` gilt für die ganze Frage einschließlich aller Werkzeugrunden. Die Uhrzeit im Prompt folgt der Zeitzone von Home Assistant.
+
+Mit `model_notes` gibst du dem Modell Wissen über dein Zuhause mit, ein Hinweis pro Eintrag. Passt ein Hinweis zur Frage, soll das Modell die genannten Sensoren und Formeln direkt verwenden, statt zu suchen. Insgesamt werden bis zu 4.000 Zeichen berücksichtigt. Die Hinweise gelten nur in diesem Modus. Der mitgelieferte Autarkie-Hinweis nennt Beispielsensoren und muss an die eigene Installation angepasst werden.
 
 ## Automationen bearbeiten
 
