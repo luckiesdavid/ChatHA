@@ -141,8 +141,8 @@ footer small{text-align:center;font-size:11px}
 <button class="icon" id="menu" title="Chats ein- oder ausblenden" aria-label="Chats"><ha-icon icon="mdi:dock-left"></ha-icon></button><b>ChatHA</b>
 <button class="icon" hidden id="rename" title="Umbenennen" aria-label="Umbenennen"><ha-icon icon="mdi:pencil-outline"></ha-icon></button>
 <button class="icon" hidden id="del" title="Löschen" aria-label="Löschen"><ha-icon icon="mdi:trash-can-outline"></ha-icon></button>
-<div class="pick"><select id="mode" aria-label="Chatmodus"><option value="tools" selected>Ollama + HA-Werkzeuge</option><option value="ollama">Ollama direkt</option><option value="ha">HA-MCP</option></select>
-<select id="ollama" aria-label="Ollama-Modell" hidden></select></div>
+<div class="pick"><select id="mode" aria-label="Chatmodus"><option value="tools" selected>Modell + HA-Werkzeuge</option><option value="ollama">Modell direkt</option><option value="ha">HA-MCP</option></select>
+<select id="ollama" aria-label="Modell" hidden></select></div>
 <div class="status"><div id="agent"><span id="agentName"></span><span id="agentStatus" role="status"></span><span id="elapsed" role="timer"></span></div>
 <details id="models"><summary><span id="modelSummary">PGX · Lade Modellstatus …</span><ha-icon icon="mdi:chevron-down"></ha-icon></summary><div id="modelDetails"></div></details></div></header>
 <div id="body"></div><div id="info" role="status"></div>
@@ -207,9 +207,9 @@ footer small{text-align:center;font-size:11px}
     if(data?.status!=='ok'||!Array.isArray(models)){
       summary.textContent='PGX · '+({
         service:'Statusdienst nicht verfügbar',denied:'Zugriff verweigert',
-        offline:'Ollama nicht erreichbar',http:'Ollama HTTP '+data?.code
+        offline:'Kein Modellserver erreichbar'
       }[data?.status]||'Ungültige Antwort')
-      details.textContent=data?.status==='service'?'Ollama-Verbindung prüfen.':'Die nächste Abfrage erfolgt automatisch.'
+      details.textContent=[...(data?.problems||[]),'Die nächste Abfrage erfolgt automatisch.'].join('\n')
       return
     }
     const count=data.count??models.length
@@ -217,7 +217,7 @@ footer small{text-align:center;font-size:11px}
     const total=count===models.length&&models.length&&models.every(m=>Number.isFinite(m.size))?
       ' · '+gb(models.reduce((sum,m)=>sum+m.size,0)):''
     summary.textContent='PGX · '+names+total
-    const lines=['Ollama · '+new Date().toLocaleTimeString('de-DE')]
+    const lines=['Geladene Modelle · '+new Date().toLocaleTimeString('de-DE')]
     for(const m of models){
       const parts=[m.name,m.quant]
       if(Number.isFinite(m.size))parts.push(gb(m.size)+' Modell')
@@ -226,6 +226,7 @@ footer small{text-align:center;font-size:11px}
       lines.push(parts.filter(Boolean).join('\n'))
     }
     if(count>models.length)lines.push('Weitere geladene Modelle: '+(count-models.length))
+    lines.push(...(data.problems||[]))
     details.textContent=lines.join('\n')
   }
   connectedCallback(){
@@ -268,12 +269,12 @@ footer small{text-align:center;font-size:11px}
     const direct=$('#mode').value!=='ha', tools=$('#mode').value==='tools'
     const available=direct?!!id&&this.h.connected:true
     select.hidden=!direct
-    let state='ready', label=tools?'Ollama + HA bereit':direct?'Ollama bereit':'HA-Agent ausgewählt'
+    let state='ready', label=tools?'Modell + HA bereit':direct?'Modell bereit':'HA-Agent ausgewählt'
     if(this.otherRequest||this.pending?.has(this.key)||this.sentAt!=null){state='waiting';label='Anfrage läuft'}
-    else if(!available){state='error';label='Ollama nicht verfügbar'}
+    else if(!available){state='error';label='Kein Modell verfügbar'}
     else if(this.sendFailed||failedTurn(last)){state='error';label='Antwort fehlt'}
     else if(last?.answer)label='Antwort erhalten'
-    const name=direct?id||'Ollama':'HA-MCP'
+    const name=direct?id||'Modell':'HA-MCP'
     if(this.sentAt==null){
       if(this.pending?.has(this.key)){
         this.waitingSince=Date.parse(chat?.updated)||Date.now()
