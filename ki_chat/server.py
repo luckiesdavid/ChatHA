@@ -26,6 +26,13 @@ PENDING = set()
 JOBS = {}
 ALLOWED = set()
 OPTIONS = {}
+MOVED_OPTIONS = {
+    "ollama_host": ("ollama", "host"), "ollama_port": ("ollama", "port"),
+    "ha_tool_actions": ("home_assistant", "control_devices"),
+    "ha_tool_edit_automations": ("home_assistant", "propose_automations"),
+    "ha_mcp_agent": ("home_assistant", "mcp_agent"),
+    "timeout": ("answers", "timeout"), "model_notes": ("answers", "notes")}
+OLD_OPTIONS = {*MOVED_OPTIONS, "openai_servers", "openai_api_key", "model_test", "test_model"}
 SERVERS = []
 MIB = 1024 * 1024
 MAX_HISTORY = 4 * MIB
@@ -136,40 +143,77 @@ def private(host):
 
 
 def openai_server(entry):
-    """Parse "Name http://192.168.1.20:8000/v1"; the name is optional."""
-    *name, url = entry.split()
-    parts = urllib.parse.urlsplit(url)
+    """One entry of vllm_servers: name, url such as http://192.168.1.20:8000/v1 and an optional api_key."""
+    parts = urllib.parse.urlsplit(str(entry.get("url") or "").strip())
     if parts.scheme != "http" or not parts.hostname or not private(parts.hostname):
         raise ValueError("expected http:// and a private IPv4 address")
     port = parts.port or 80
-    return {"kind": "openai", "name": " ".join(name)[:40] or f"{parts.hostname}:{port}", "host": parts.hostname,
-            "port": port, "base": parts.path.rstrip("/") or "/v1", "lock": threading.Lock()}
+    name = " ".join(str(entry.get("name") or "").split())[:40]
+    return {"kind": "openai", "name": name or f"{parts.hostname}:{port}", "host": parts.hostname, "port": port,
+            "base": parts.path.rstrip("/") or "/v1", "key": str(entry.get("api_key") or "").strip(),
+            "lock": threading.Lock()}
 
 
 def servers():
-    """Ollama plus the OpenAI-compatible servers (e.g. vLLM); a faulty entry must not take the others down."""
-    result = [{"kind": "ollama", "name": "Ollama", "host": OPTIONS["ollama_host"], "port": OPTIONS["ollama_port"],
-               "base": "/api", "lock": threading.Lock()}]
-    entries = OPTIONS.get("openai_servers") or []
-    for entry in entries[:8]:
-        if not str(entry).strip():
-            continue
+    """Ollama and the OpenAI-compatible servers (e.g. vLLM), both optional; a faulty entry must not take the others down."""
+    result = []
+    host = str(OPTIONS["ollama"].get("host") or "").strip()
+    if host:
         try:
-            server = openai_server(str(entry))
-            if any(server["name"] == other["name"] for other in result):
+            if not private(host):
+                raise ValueError("expected a private IPv4 address")
+            result.append({"kind": "ollama", "name": "Ollama", "host": host, "port": OPTIONS["ollama"]["port"],
+                           "base": "/api", "lock": threading.Lock()})
+        except ValueError as exc:
+            print("Ignored Ollama address:", host[:200], "-", exc)
+    for entry in OPTIONS["vllm_servers"][:8]:
+        try:
+            server = openai_server(entry)
+            if server["name"] == "Ollama" or any(server["name"] == other["name"] for other in result):
                 raise ValueError("name already used")
             result.append(server)
         except ValueError as exc:
-            print("Ignored entry in openai_servers:", str(entry)[:200], "-", exc)
+            print("Ignored vLLM server:", str(entry.get("name"))[:40], str(entry.get("url"))[:200], "-", exc)
     return result
+
+
+def restructured(stored):
+    """Options up to 2.10 were one flat list; move them into the sections without losing a value."""
+    options = {key: value for key, value in stored.items() if key not in OLD_OPTIONS}
+    for old, (section, key) in MOVED_OPTIONS.items():
+        if old in stored:
+            options[section] = {**(options.get(section) or {}), key: stored[old]}
+    entries = [str(entry).split() for entry in stored.get("openai_servers") or []]
+    if any(entries):
+        key = stored.get("openai_api_key")
+        options["vllm_servers"] = [
+            {"name": " ".join(name) or urllib.parse.urlsplit(url).netloc or url, "url": url, **({"api_key": key} if key else {})}
+            for *name, url in filter(None, entries)]
+    return options
+
+
+def migrate():
+    """Supervisor leaves options that are no longer in the schema out of options.json but still returns them here."""
+    try:
+        stored = supervisor("/addons/self/info", maximum=2 * MIB)["data"]["options"]
+        if not OLD_OPTIONS & stored.keys():
+            return
+        options = restructured(stored)
+        OPTIONS.update(options)
+        supervisor("/addons/self/options", {"options": options})
+        # Read back instead of using our copy: Supervisor resolves !secret values.
+        OPTIONS.update(supervisor("/addons/self/options/config")["data"])
+        print("Configuration moved to the new sections")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, Limit, http.client.HTTPException) as exc:
+        print("Could not move the previous configuration, trying again at the next start:",
+              type(exc).__name__, exc, getattr(exc, "detail", ""))
 
 
 def setup():
     global DATA
     os.umask(0o077)
     OPTIONS.update(read(DATA.parent / "options.json", 16384))
-    if not private(OPTIONS["ollama_host"]):
-        raise ValueError("Ollama requires a private IPv4 address")
+    migrate()
     SERVERS.extend(servers())
     DATA.mkdir(exist_ok=True, mode=0o700)
     for tmp in DATA.glob("*.tmp"):
@@ -210,11 +254,15 @@ def setup():
 
 
 def api(path, body=None, timeout=15, maximum=512*1024):
+    return supervisor("/core/api/" + path, body, timeout, maximum)
+
+
+def supervisor(path, body=None, timeout=15, maximum=512*1024):
     conn = http.client.HTTPConnection("supervisor", timeout=timeout)
     try:
         headers = {"Authorization": "Bearer " + os.environ["SUPERVISOR_TOKEN"],
                    "Content-Type": "application/json"}
-        conn.request("GET" if body is None else "POST", "/core/api/" + path,
+        conn.request("GET" if body is None else "POST", path,
                      None if body is None else json.dumps(body), headers)
         res = conn.getresponse()
         if res.status != 200:
@@ -233,7 +281,7 @@ def address(server):
 
 
 def headers(server):
-    key = str(OPTIONS.get("openai_api_key") or "").strip() if server["kind"] == "openai" else ""
+    key = server.get("key")
     return {"Content-Type": "application/json", **({"Authorization": "Bearer " + key} if key else {})}
 
 
@@ -252,6 +300,8 @@ def fetch(server, path, timeout=4):
 
 def each_server(function):
     """Ask all servers at once, so that one that is switched off does not delay the others."""
+    if not SERVERS:
+        return []
     results = [None] * len(SERVERS)
 
     def run(index):
@@ -271,7 +321,8 @@ def model_status():
     return {"status": "ok" if any(part["status"] == "ok" for part in parts) else "offline",
             "models": [model for part in parts for model in part.get("models", [])],
             "problems": [server["name"] + ": " + part["detail"]
-                         for server, part in zip(SERVERS, parts) if part["status"] != "ok"]}
+                         for server, part in zip(SERVERS, parts) if part["status"] != "ok"]
+            or ([] if parts else ["Kein Modellserver eingetragen. In der Konfiguration der App Ollama oder einen vLLM-Server eintragen."])}
 
 
 def server_status(server):
@@ -399,7 +450,7 @@ def with_time(messages, extra=""):
 
 
 def actions_allowed():
-    return OPTIONS.get("ha_tool_actions", True) is not False
+    return OPTIONS["home_assistant"].get("control_devices", True) is not False
 
 
 def tool_specs():
@@ -515,7 +566,7 @@ def tool_history(args):
 
 
 def edits_allowed():
-    return OPTIONS.get("ha_tool_edit_automations") is True
+    return OPTIONS["home_assistant"].get("propose_automations") is True
 
 
 def config_path(domain, config_id):
@@ -800,7 +851,7 @@ def tool_service(args):
     if not isinstance(data, dict) or len(encode(data)) > 2048:
         return {"error": "data must be a small JSON object"}
     data = {k: v for k, v in data.items() if k not in ("entity_id", "device_id", "area_id")}
-    changed = api("services/" + domain + "/" + service, {**data, "entity_id": ids}, OPTIONS["timeout"], 1 * MIB)
+    changed = api("services/" + domain + "/" + service, {**data, "entity_id": ids}, OPTIONS["answers"]["timeout"], 1 * MIB)
     with STATE_LOCK:
         CACHE["states_expiry"] = 0
     return {"done": True, "changed": [{"entity_id": r.get("entity_id"), "state": r.get("state")}
@@ -863,7 +914,7 @@ def http_problem(server, res):
     if server["kind"] == "ollama":
         return f"Ollama meldet HTTP {res.status}. Prüfe, ob das Modell den gewählten Modus unterstützt."
     if res.status in (401, 403):
-        return server["name"] + ": API-Schlüssel fehlt oder ist falsch. Option openai_api_key prüfen."
+        return server["name"] + ": API-Schlüssel fehlt oder ist falsch. In der Konfiguration beim vLLM-Server prüfen."
     try:
         data = json.loads(bounded(res, 65536))
         detail = data.get("error") or data.get("message") or data.get("detail") or ""
@@ -1047,7 +1098,7 @@ def require_model(name):
 
 
 def direct_response(job, model, messages, conn_key):
-    deadline = time.monotonic() + OPTIONS["timeout"]
+    deadline = time.monotonic() + OPTIONS["answers"]["timeout"]
     target = require_model(model)
     try:
         answer, metrics, truncated, _ = model_pass(job, target, with_time(messages), deadline, conn_key)
@@ -1076,7 +1127,7 @@ EDIT_PROMPT = (
 
 def notes_prompt():
     """Notes about this home from the app configuration."""
-    notes = OPTIONS.get("model_notes") or []
+    notes = OPTIONS["answers"].get("notes") or []
     notes = [" ".join(str(note).split()) for note in (notes if isinstance(notes, list) else [notes])]
     text = "\n".join("- " + note for note in notes if note)[:4000]
     return ("\nNotes from the user about this home. When one fits the question, use its entities and formulas directly "
@@ -1084,7 +1135,7 @@ def notes_prompt():
 
 
 def tools_response(job, model, messages, conn_key):
-    deadline = time.monotonic() + OPTIONS["timeout"]
+    deadline = time.monotonic() + OPTIONS["answers"]["timeout"]
     messages = with_time(messages, TOOL_PROMPT + (EDIT_PROMPT if edits_allowed() else "") + notes_prompt())
     totals = dict.fromkeys(("prompt_eval_count", "eval_count", "eval_duration"), 0)
     used, proposals = [], []
@@ -1093,7 +1144,7 @@ def tools_response(job, model, messages, conn_key):
     try:
         for step in range(MAX_ROUNDS + 1):
             # Last step, or time running out: answer from what was found instead of discarding it.
-            final = bool(used) and (step == MAX_ROUNDS or deadline - time.monotonic() < OPTIONS["timeout"] / 4)
+            final = bool(used) and (step == MAX_ROUNDS or deadline - time.monotonic() < OPTIONS["answers"]["timeout"] / 4)
             if final:
                 messages.append({"role": "user", "content": FINAL_PROMPT})
                 publish(job, text="", phase="Antwort wird zusammengefasst …")
@@ -1144,111 +1195,22 @@ def tools_response(job, model, messages, conn_key):
         raise
 
 
-TEST_TOOL = [{"type": "function", "function": {
-    "name": "get_temperature", "description": "Returns the current temperature of a room.",
-    "parameters": {"type": "object", "properties": {"room": {"type": "string"}}, "required": ["room"]}}}]
-
-
-def find_tested(name):
-    """The test also accepts the plain model ID of an OpenAI-compatible server."""
-    for server in SERVERS:
-        with server["lock"]:
-            server["catalog_expiry"] = 0
-    return find_model(name) or next((target for shown in catalog()["models"] if (target := find_model(shown))
-                                     and target["id"] == name), None)
-
-
-def test_model(model):
-    """Check server, model, answer, tool calling and Home Assistant; stops after the first model failure."""
-    rows = []
-    target = find_tested(model)
-
-    def ask(text, tools=None):
-        return model_pass({"sequence": 0}, target, [{"role": "user", "content": text}],
-                          time.monotonic() + OPTIONS["timeout"], ("test", model), tools)
-
-    def server():
-        if not target:
-            parts = list(zip(SERVERS, each_server(server_catalog)))
-            online = [entry["name"] for entry, found in parts if found["connected"]]
-            if not online:
-                raise Limit("; ".join(f"{entry['name']} ({address(entry)}): {found['detail']}" for entry, found in parts))
-            return "erreichbar: " + ", ".join(online)
-        chosen = target["server"]
-        if chosen["kind"] == "ollama":
-            return address(chosen) + " · Version " + str(fetch(chosen, "/version", 5).get("version"))[:40]
-        return address(chosen) + " · " + chosen["name"]
-
-    def installed():
-        if not target:
-            raise Limit("„" + model + "“ ist auf keinem Server vorhanden." if model else "Kein Modell ausgewählt.")
-        return target["id"] + (f" · Kontext {target['context']} Tokens" if target["context"] else "")
-
-    def answer():
-        start = time.monotonic()
-        text, metrics, _, _ = ask("Antworte nur mit dem Wort OK.")
-        if not usable_answer(text):
-            raise Limit("Das Modell hat keinen Text geliefert.")
-        speed = metrics["eval_count"] / (metrics["eval_duration"] / 1e9) if metrics["eval_duration"] else 0
-        return f"{time.monotonic() - start:.1f} s" + (f" · {speed:.0f} Tokens/s" if speed else "")
-
-    def tools():
-        calls = ask("Wie warm ist es im Wohnzimmer? Nutze das Werkzeug get_temperature.", TEST_TOOL)[3]
-        if not any((call.get("function") or {}).get("name") == "get_temperature" for call in calls):
-            raise Limit("Das Modell hat das Werkzeug nicht aufgerufen. Für „Modell + HA-Werkzeuge“ ungeeignet.")
-        return "funktioniert"
-
-    def home_assistant():
-        return "Version " + str(api("config", maximum=262144).get("version"))
-
-    def step(label, check):
-        try:
-            row = {"ok": True, "label": label, "detail": check()}
-        except Limit as exc:
-            row = {"ok": False, "label": label, "detail": str(exc)}
-        except Exception as exc:
-            timeout = isinstance(exc, TimeoutError) or "timed out" in str(exc)
-            row = {"ok": False, "label": label, "detail": "Zeitlimit überschritten" if timeout else "nicht erreichbar"}
-        rows.append(row)
-        return row["ok"]
-
-    if step("Server", server) and step("Modell", installed) and step("Antwort", answer):
-        step("Tool-Calling", tools)
-    step("Home-Assistant-API", home_assistant)
-    return rows
-
-
-def configured_test():
-    """Model test switched on in the app configuration; the result goes to the log and to HA notifications."""
-    model = str(OPTIONS.get("test_model") or "").strip()
-    print("Modelltest läuft:", model, flush=True)
-    rows = test_model(model)
-    lines = [("✅ " if row["ok"] else "❌ ") + row["label"] + ": " + row["detail"] for row in rows]
-    passed = all(row["ok"] for row in rows)
-    print("\n".join(["Modelltest " + ("BESTANDEN" if passed else "FEHLGESCHLAGEN") + ": " + model, *lines]), flush=True)
-    try:
-        api("services/persistent_notification/create", {
-            "notification_id": "chatha_model_test", "message": "\n\n".join(lines),
-            "title": "ChatHA-Modelltest " + ("bestanden" if passed else "fehlgeschlagen") + ": " + model})
-    except (OSError, ValueError, Limit, http.client.HTTPException) as exc:
-        print("Could not create notification:", type(exc).__name__)
-
-
 def startup_check():
     """One line per server in the app log after every start, so a wrong address is visible immediately."""
+    if not SERVERS:
+        print("No model server configured: enter Ollama or a vLLM server in the app configuration", flush=True)
     for server, found in zip(SERVERS, each_server(server_catalog)):
         name = server["name"]
         if found["connected"]:
             print(name, "OK:", address(server), "-", len(found["models"]), "models:",
                   ", ".join(list(found["models"])[:20]) or "none", flush=True)
         elif server["kind"] == "ollama":
-            print("Ollama NOT reachable:", address(server),
-                  "- check ollama_host, ollama_port and that Ollama listens on 0.0.0.0", flush=True)
+            print("Ollama NOT reachable:", address(server), "-", found["detail"],
+                  "- check address and port and that Ollama listens on 0.0.0.0;",
+                  "a vLLM server belongs under vLLM servers, not under Ollama", flush=True)
         else:
             print(name, "NOT reachable:", address(server) + server["base"], "-", found["detail"],
-                  "- check openai_servers and that vLLM runs with --host 0.0.0.0", flush=True)
-    if OPTIONS.get("model_test") is True:
-        configured_test()
+                  "- check the URL and that vLLM runs with --host 0.0.0.0", flush=True)
 
 
 def ha_agent_response(agent, messages):
@@ -1262,7 +1224,7 @@ def ha_agent_response(agent, messages):
         prompt += ("\nLies dafür sensor.energy_consumption_daily über HA-MCP. "
                    "Das ist der Tageszähler für den Hausverbrauch in kWh. Prüfe, ob er verfügbar ist.")
     response = api("conversation/process", {"agent_id": agent, "text": prompt, "language": "de"},
-                   OPTIONS["timeout"])["response"]
+                   OPTIONS["answers"]["timeout"])["response"]
     answer = response.get("speech", {}).get("plain", {}).get("speech")
     if response.get("response_type") == "error" or not usable_answer(answer):
         if isinstance(answer, str) and "context length" in answer.casefold():
@@ -1274,7 +1236,7 @@ def ha_agent_response(agent, messages):
 
 
 def ha_agent():
-    return OPTIONS.get("ha_mcp_agent") or "conversation.qwen4_35b_a3b_2"
+    return OPTIONS["home_assistant"].get("mcp_agent") or "conversation.qwen4_35b_a3b_2"
 
 
 def kept(exc):

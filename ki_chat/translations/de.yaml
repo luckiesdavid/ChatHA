@@ -1,46 +1,51 @@
 configuration:
-  ollama_host:
-    name: Ollama-Adresse
+  ollama:
+    name: Ollama
+    description: Nur ausfüllen, wenn du Ollama nutzt. Ein vLLM-Server gehört nicht hierher, sondern in die Liste darunter.
+    fields:
+      host:
+        name: IP-Adresse
+        description: Private IPv4-Adresse des Ollama-Servers, zum Beispiel 192.168.1.10. Leer lassen, wenn du kein Ollama nutzt.
+      port:
+        name: Port
+        description: Normalerweise 11434.
+  vllm_servers:
+    name: vLLM und andere OpenAI-kompatible Server
     description: >-
-      Private IPv4-Adresse des Ollama-Servers. Test im Terminal (IP anpassen), listet alle Modelle auf:
-      curl http://192.168.1.10:11434/api/tags
-  ollama_port:
-    name: Ollama-Port
-    description: >-
-      Normalerweise 11434. Nach dem Speichern und Neustarten steht im Protokoll „Ollama OK“ oder „Ollama NOT reachable“.
-      Ausführlicher Test: unten „Modell testen“ einschalten.
-  openai_servers:
-    name: OpenAI-kompatible Server (vLLM)
-    description: >-
-      Ein Server pro Eintrag, Name und Adresse mit Leerzeichen getrennt, zum Beispiel:
-      OpenAI LAN http://192.168.1.20:8000/v1
-      Nur http:// mit privater IPv4-Adresse. Die Modelle erscheinen in der Modellauswahl neben denen von Ollama.
-  openai_api_key:
-    name: API-Schlüssel für diese Server
-    description: Nur nötig, wenn vLLM mit --api-key gestartet wurde. Gilt für alle eingetragenen OpenAI-kompatiblen Server.
-  timeout:
-    name: Zeitlimit
-    description: Maximale Wartezeit pro Frage in Sekunden (15 bis 180).
-  ha_mcp_agent:
-    name: HA-Konversationsagent
-    description: Nur für den Modus HA-MCP. Entitäts-ID, zum Beispiel conversation.home_assistant.
-  ha_tool_actions:
-    name: Geräte schalten erlauben
-    description: Im Modus „Modell + HA-Werkzeuge“ darf das Modell Geräte schalten. Ausgeschaltet kann es nur lesen.
-  ha_tool_edit_automations:
-    name: Änderungen an Automationen vorschlagen
-    description: Das Modell darf Änderungen vorschlagen. Gespeichert wird erst nach deinem Klick auf „Übernehmen“.
-  model_test:
-    name: Modell testen
-    description: >-
-      Einschalten, speichern und die App neu starten. Geprüft werden Server, Modell, Antwort, Tool-Calling und
-      Home-Assistant-API. Das Ergebnis erscheint als Benachrichtigung in Home Assistant und im Protokoll.
-      Danach wieder ausschalten, sonst läuft der Test bei jedem Start.
-  test_model:
-    name: Zu testendes Modell
-    description: Genauer Name wie in der Modellauswahl, zum Beispiel qwen4:35b-a3b. Bei vLLM reicht die Modell-ID. Die vorhandenen Namen stehen nach dem Start im Protokoll.
-  model_notes:
-    name: Hinweise für das Modell
-    description: >-
-      Wissen über dein Zuhause, ein Hinweis pro Eintrag: welcher Sensor was bedeutet und wie sich Werte berechnen.
-      Gilt im Modus „Modell + HA-Werkzeuge“. Beispiel: PV-Erzeugung heute = sensor.pv_all_energie_daily in kWh.
+      Für vLLM und andere OpenAI-kompatible Server, je Server ein Eintrag.
+      Die Modelle erscheinen nach dem Neustart in der Modellauswahl.
+    fields:
+      name:
+        name: Name
+        description: Frei wählbar. Steht in der Modellauswahl vor dem Modellnamen, zum Beispiel OpenAI LAN.
+      url:
+        name: Adresse
+        description: Vollständig mit http://, privater IPv4-Adresse, Port und /v1, zum Beispiel http://192.168.1.20:8000/v1
+      api_key:
+        name: API-Schlüssel
+        description: Nur nötig, wenn der Server mit --api-key gestartet wurde.
+  home_assistant:
+    name: Home Assistant
+    description: Was das Modell in Home Assistant darf.
+    fields:
+      control_devices:
+        name: Geräte schalten erlauben
+        description: Im Modus „Modell + HA-Werkzeuge“ darf das Modell Geräte schalten. Ausgeschaltet kann es nur lesen.
+      propose_automations:
+        name: Änderungen an Automationen vorschlagen
+        description: Das Modell darf Änderungen vorschlagen. Gespeichert wird erst nach deinem Klick auf „Übernehmen“.
+      mcp_agent:
+        name: Konversationsagent für HA-MCP
+        description: Nur für den Modus HA-MCP. Entitäts-ID, zum Beispiel conversation.home_assistant.
+  answers:
+    name: Antworten
+    description: Wartezeit und Wissen über dein Zuhause.
+    fields:
+      timeout:
+        name: Zeitlimit
+        description: Maximale Wartezeit pro Frage in Sekunden (15 bis 180).
+      notes:
+        name: Hinweise für das Modell
+        description: >-
+          Ein Hinweis pro Eintrag: welcher Sensor was bedeutet und wie sich Werte berechnen.
+          Gilt im Modus „Modell + HA-Werkzeuge“. Beispiel: PV-Erzeugung heute = sensor.pv_all_energie_daily in kWh.

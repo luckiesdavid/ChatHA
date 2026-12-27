@@ -1,6 +1,6 @@
 name: ChatHA
 slug: ki_chat
-version: "2.10.0"
+version: "2.11.0"
 description: Privater Chat mit Ollama oder vLLM, eigenen HA-Werkzeugen und HA-Konversationsagenten
 arch:
   - amd64
@@ -18,28 +18,30 @@ map:
   - type: addon_config
     read_only: true
 options:
-  ollama_host: "192.168.1.10"
-  ollama_port: 11434
-  openai_servers: []
-  timeout: 180
-  ha_mcp_agent: "conversation.qwen4_35b_a3b_2"
-  ha_tool_actions: true
-  ha_tool_edit_automations: false
-  model_test: false
-  test_model: "qwen4:35b-a3b"
-  model_notes:
-    - "Autarkie heute in Prozent = 100 * (1 - sensor.energy_import_daily / sensor.energy_consumption_daily). Netzbezug heute = sensor.energy_import_daily, Hausverbrauch heute = sensor.energy_consumption_daily, beide in kWh."
+  ollama:
+    port: 11434
+  vllm_servers: []
+  home_assistant:
+    control_devices: true
+    propose_automations: false
+    mcp_agent: "conversation.qwen4_35b_a3b_2"
+  answers:
+    timeout: 180
+    notes:
+      - "Autarkie heute in Prozent = 100 * (1 - sensor.energy_import_daily / sensor.energy_consumption_daily). Netzbezug heute = sensor.energy_import_daily, Hausverbrauch heute = sensor.energy_consumption_daily, beide in kWh."
 schema:
-  ollama_host: str
-  ollama_port: "int(1,65535)"
-  openai_servers:
-    - str
-  openai_api_key: password?
-  timeout: "int(15,180)"
-  ha_mcp_agent: str
-  ha_tool_actions: bool
-  ha_tool_edit_automations: bool
-  model_test: bool
-  test_model: str
-  model_notes:
-    - str
+  ollama:
+    host: str?
+    port: port
+  vllm_servers:
+    - name: str
+      url: str
+      api_key: password?
+  home_assistant:
+    control_devices: bool
+    propose_automations: bool
+    mcp_agent: str?
+  answers:
+    timeout: "int(15,180)"
+    notes:
+      - str?
