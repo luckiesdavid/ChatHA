@@ -26,13 +26,13 @@ PENDING = set()
 JOBS = {}
 ALLOWED = set()
 OPTIONS = {}
+SERVERS = []
 MIB = 1024 * 1024
 MAX_HISTORY = 4 * MIB
 MAX_USER = 2 * MIB
 MAX_REPLY = 64 * 1024
 RESERVE = 1024 * MIB
 CACHE = {}
-MODEL_LOCK = threading.Lock()
 LAST = {}
 SLOTS = threading.BoundedSemaphore(5)
 CONNS = {}
@@ -130,13 +130,47 @@ def restrict():
     os.nice(10)
 
 
+def private(host):
+    address = ipaddress.IPv4Address(host)
+    return any(address in ipaddress.ip_network(n) for n in ("10.0.0.0/8", "192.168.0.0/16", "172.16.0.0/12"))
+
+
+def openai_server(entry):
+    """Parse "Name http://192.168.1.20:8000/v1"; the name is optional."""
+    *name, url = entry.split()
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "http" or not parts.hostname or not private(parts.hostname):
+        raise ValueError("expected http:// and a private IPv4 address")
+    port = parts.port or 80
+    return {"kind": "openai", "name": " ".join(name)[:40] or f"{parts.hostname}:{port}", "host": parts.hostname,
+            "port": port, "base": parts.path.rstrip("/") or "/v1", "lock": threading.Lock()}
+
+
+def servers():
+    """Ollama plus the OpenAI-compatible servers (e.g. vLLM); a faulty entry must not take the others down."""
+    result = [{"kind": "ollama", "name": "Ollama", "host": OPTIONS["ollama_host"], "port": OPTIONS["ollama_port"],
+               "base": "/api", "lock": threading.Lock()}]
+    entries = OPTIONS.get("openai_servers") or []
+    for entry in entries[:8]:
+        if not str(entry).strip():
+            continue
+        try:
+            server = openai_server(str(entry))
+            if any(server["name"] == other["name"] for other in result):
+                raise ValueError("name already used")
+            result.append(server)
+        except ValueError as exc:
+            print("Ignored entry in openai_servers:", str(entry)[:200], "-", exc)
+    return result
+
+
 def setup():
     global DATA
     os.umask(0o077)
     OPTIONS.update(read(DATA.parent / "options.json", 16384))
-    host = ipaddress.IPv4Address(OPTIONS["ollama_host"])
-    if not any(host in ipaddress.ip_network(n) for n in ("10.0.0.0/8", "192.168.0.0/16", "172.16.0.0/12")):
+    if not private(OPTIONS["ollama_host"]):
         raise ValueError("Ollama requires a private IPv4 address")
+    SERVERS.extend(servers())
     DATA.mkdir(exist_ok=True, mode=0o700)
     for tmp in DATA.glob("*.tmp"):
         tmp.unlink()
@@ -194,32 +228,80 @@ def api(path, body=None, timeout=15, maximum=512*1024):
         conn.close()
 
 
-def model_status():
-    with MODEL_LOCK:
-        if time.monotonic() >= CACHE.get("model_expiry", 0):
-            CACHE["models"] = models()
-            CACHE["model_expiry"] = time.monotonic() + 10
-        return CACHE["models"]
+def address(server):
+    return "{}:{}".format(server["host"], server["port"])
 
 
-def models():
-    conn = http.client.HTTPConnection(OPTIONS["ollama_host"], OPTIONS["ollama_port"], timeout=4)
+def headers(server):
+    key = str(OPTIONS.get("openai_api_key") or "").strip() if server["kind"] == "openai" else ""
+    return {"Content-Type": "application/json", **({"Authorization": "Bearer " + key} if key else {})}
+
+
+def fetch(server, path, timeout=4):
+    conn = http.client.HTTPConnection(server["host"], server["port"], timeout=timeout)
     try:
-        conn.request("GET", "/api/ps")
+        conn.request("GET", server["base"] + path, headers=headers(server))
         res = conn.getresponse()
         if res.status != 200:
-            return {"status": "http", "code": res.status}
-        rows = json.loads(bounded(res, 262144))["models"]
+            raise Limit("HTTP " + str(res.status)
+                        + (" (API-Schlüssel fehlt oder ist falsch)" if res.status in (401, 403) else ""))
+        return json.loads(bounded(res, 262144))
+    finally:
+        conn.close()
+
+
+def each_server(function):
+    """Ask all servers at once, so that one that is switched off does not delay the others."""
+    results = [None] * len(SERVERS)
+
+    def run(index):
+        results[index] = function(SERVERS[index])
+
+    threads = [threading.Thread(target=run, args=(index,), daemon=True) for index in range(1, len(SERVERS))]
+    for thread in threads:
+        thread.start()
+    run(0)
+    for thread in threads:
+        thread.join()
+    return results
+
+
+def model_status():
+    parts = each_server(server_status)
+    return {"status": "ok" if any(part["status"] == "ok" for part in parts) else "offline",
+            "models": [model for part in parts for model in part.get("models", [])],
+            "problems": [server["name"] + ": " + part["detail"]
+                         for server, part in zip(SERVERS, parts) if part["status"] != "ok"]}
+
+
+def server_status(server):
+    if server["kind"] == "openai":
+        # These servers list only what they serve, so every listed model is loaded.
+        found = server_catalog(server)
+        if not found["connected"]:
+            return {"status": "offline", "detail": found["detail"]}
+        return {"status": "ok", "models": [
+            {"name": name, **({"context_length": entry["context"]} if entry["context"] else {})}
+            for name, entry in list(found["models"].items())[:16]]}
+    with server["lock"]:
+        if time.monotonic() >= server.get("status_expiry", 0):
+            server["status"] = loaded(server)
+            server["status_expiry"] = time.monotonic() + 10
+        return server["status"]
+
+
+def loaded(server):
+    try:
         result = []
-        for row in rows[:16]:
+        for row in fetch(server, "/ps")["models"][:16]:
             model = {k: row[k] for k in ("size", "size_vram", "context_length") if k in row}
             model.update(name=str(row["name"])[:160], quant=(row.get("details") or {}).get("quantization_level"))
             result.append(model)
         return {"status": "ok", "models": result}
+    except Limit as exc:
+        return {"status": "offline", "detail": str(exc)}
     except Exception:
-        return {"status": "offline"}
-    finally:
-        conn.close()
+        return {"status": "offline", "detail": "nicht erreichbar"}
 
 
 def usable_answer(answer):
@@ -228,26 +310,48 @@ def usable_answer(answer):
             and answer.strip().casefold().rstrip(".!") != "unable to get response")
 
 
-def catalog():
-    with MODEL_LOCK:
-        if time.monotonic() >= CACHE.get("catalog_expiry", 0):
-            conn = http.client.HTTPConnection(OPTIONS["ollama_host"], OPTIONS["ollama_port"], timeout=4)
+def server_catalog(server):
+    """Models of one server: shown name -> ID on the server and context length, if known."""
+    with server["lock"]:
+        if time.monotonic() >= server.get("catalog_expiry", 0):
             try:
-                conn.request("GET", "/api/tags")
-                res = conn.getresponse()
-                if res.status != 200:
-                    raise OSError()
-                rows = json.loads(bounded(res, 262144))["models"]
-                names = sorted({row["name"] for row in rows
-                                if 0 < len(row["name"]) <= 200 and not row.get("remote_host")})
-                CACHE["catalog"] = {"connected": True, "models": names[:100]}
-                CACHE["catalog_expiry"] = time.monotonic() + 30
-            except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException, Limit):
-                CACHE["catalog"] = {"connected": False, "models": []}
-                CACHE["catalog_expiry"] = time.monotonic() + 5
-            finally:
-                conn.close()
-        return CACHE["catalog"]
+                found = {}
+                if server["kind"] == "openai":
+                    for row in fetch(server, "/models")["data"]:
+                        context = row.get("max_model_len")
+                        if isinstance(row["id"], str) and 0 < len(row["id"]) <= 200:
+                            found[server["name"] + ": " + row["id"]] = {
+                                "id": row["id"], "context": context if isinstance(context, int) else None}
+                else:
+                    for row in fetch(server, "/tags")["models"]:
+                        if 0 < len(row["name"]) <= 200 and not row.get("remote_host"):
+                            found[row["name"]] = {"id": row["name"], "context": None}
+                server["catalog"] = {"connected": True, "models": dict(sorted(found.items())[:100])}
+                server["catalog_expiry"] = time.monotonic() + 30
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException, Limit) as exc:
+                server["catalog"] = {"connected": False, "models": {},
+                                     "detail": str(exc) if isinstance(exc, Limit) else "nicht erreichbar"}
+                server["catalog_expiry"] = time.monotonic() + 5
+        return server["catalog"]
+
+
+def catalog():
+    parts = each_server(server_catalog)
+    return {"connected": any(part["connected"] for part in parts),
+            "models": [name for part in parts for name in part["models"]]}
+
+
+def find_model(name):
+    """Server and ID for a model name from the catalog, or None."""
+    if not isinstance(name, str):
+        return None
+    for server in SERVERS:
+        if server["kind"] == "openai" and not name.startswith(server["name"] + ": "):
+            continue
+        entry = server_catalog(server)["models"].get(name)
+        if entry:
+            return {"server": server, **entry}
+    return None
 
 
 def messages_for(chat, question):
@@ -754,61 +858,180 @@ def trace(job, entry, **fields):
         publish(job, log=(job.get("log", "") + entry)[-8000:], **fields)
 
 
-def ollama_pass(job, model, messages, deadline, conn_key, tools=None):
+def http_problem(server, res):
+    """Readable reason for a rejected chat request."""
+    if server["kind"] == "ollama":
+        return f"Ollama meldet HTTP {res.status}. Prüfe, ob das Modell den gewählten Modus unterstützt."
+    if res.status in (401, 403):
+        return server["name"] + ": API-Schlüssel fehlt oder ist falsch. Option openai_api_key prüfen."
+    try:
+        data = json.loads(bounded(res, 65536))
+        detail = data.get("error") or data.get("message") or data.get("detail") or ""
+        detail = str(detail.get("message") or "" if isinstance(detail, dict) else detail)
+    except (ValueError, AttributeError, OSError, Limit, http.client.HTTPException):
+        detail = ""
+    return openai_problem(server, detail, f"HTTP {res.status}")
+
+
+def openai_problem(server, detail, fallback):
+    lower = detail.casefold()
+    if "tool-call-parser" in lower or "tool choice" in lower:
+        return (server["name"] + ": Tool-Calling ist auf dem Server nicht eingeschaltet. vLLM mit "
+                "--enable-auto-tool-choice und passendem --tool-call-parser starten oder „Modell direkt“ wählen.")
+    if "context length" in lower or "max_model_len" in lower:
+        return server["name"] + ": Kontextfenster überschritten. Frage eingrenzen oder einen neuen Chat öffnen."
+    return server["name"] + " meldet: " + (detail[:300] or fallback)
+
+
+def ollama_stream(lines, server, end):
+    """Yield (thinking, text) pieces; calls, metrics and truncated end up in `end`."""
+    for line in lines:
+        chunk = json.loads(line)
+        if chunk.get("error"):
+            raise Limit("Ollama hat die Anfrage abgebrochen. Prüfe Modell und Kontextlänge.")
+        message = chunk.get("message", {})
+        if isinstance(message.get("tool_calls"), list):
+            end["calls"].extend(c for c in message["tool_calls"] if isinstance(c, dict))
+        yield message.get("thinking") or "", message.get("content") or ""
+        if chunk.get("done"):
+            end["metrics"] = {key: max(0, min(10**12, int(chunk.get(key) or 0)))
+                              for key in ("prompt_eval_count", "eval_count", "eval_duration")}
+            end["truncated"] = chunk.get("done_reason") == "length"
+            return
+    raise OSError("Unfinished Ollama stream")
+
+
+def openai_stream(lines, server, end):
+    """Same for the server-sent events of /chat/completions."""
+    calls, usage, reason, first = {}, {}, None, None
+    for line in lines:
+        if not line.startswith(b"data:"):
+            continue
+        data = line[5:].strip()
+        if data == b"[DONE]":
+            break
+        chunk = json.loads(data)
+        if chunk.get("error"):
+            error = chunk["error"]
+            raise Limit(openai_problem(server, str(error.get("message") or "" if isinstance(error, dict) else error),
+                                       "Anfrage abgebrochen"))
+        usage = chunk.get("usage") or usage
+        for choice in (chunk.get("choices") or [])[:1]:
+            delta = choice.get("delta") or {}
+            reason = choice.get("finish_reason") or reason
+            for part in delta.get("tool_calls") or []:
+                call = calls.setdefault(part.get("index") or 0, {"id": "", "name": "", "arguments": ""})
+                function = part.get("function") or {}
+                call["id"] = call["id"] or part.get("id") or ""
+                call["name"] = call["name"] or function.get("name") or ""
+                call["arguments"] += function.get("arguments") or ""
+                if len(call["arguments"]) > MAX_REPLY:
+                    raise Limit("Werkzeugaufruf zu groß.")
+            # vLLM renamed reasoning_content to reasoning; older versions still send the former.
+            thinking, text = delta.get("reasoning") or delta.get("reasoning_content") or "", delta.get("content") or ""
+            if first is None and (thinking or text or delta.get("tool_calls")):
+                first = time.monotonic()
+            yield thinking, text
+    if reason is None:
+        raise OSError("Unfinished stream")
+    for _, call in sorted(calls.items()):
+        try:
+            valid = isinstance(json.loads(call["arguments"]), dict)
+        except ValueError:
+            valid = False
+        # The call goes back to the server with the result, and vLLM rejects arguments that are not JSON.
+        end["calls"].append({"id": call["id"] or "call_" + uuid4().hex, "type": "function", "function": {
+            "name": call["name"], "arguments": call["arguments"] if valid else "{}"}})
+    end["metrics"] = {"prompt_eval_count": int(usage.get("prompt_tokens") or 0),
+                      "eval_count": int(usage.get("completion_tokens") or 0),
+                      "eval_duration": int((time.monotonic() - first) * 1e9) if first else 0}
+    end["truncated"] = reason == "length"
+
+
+def split_thinking(text):
+    """Without --reasoning-parser, vLLM leaves the thinking in the text, sometimes without the opening tag."""
+    before, tag, after = text.partition("</think>")
+    if tag:
+        return before.replace("<think>", "", 1).strip(), after.lstrip()
+    start = text.lstrip()
+    if start and (start.startswith("<think>") or "<think>".startswith(start)):
+        return start[7:], ""
+    return "", text
+
+
+def chat_body(target, messages, tools):
+    if target["server"]["kind"] == "ollama":
+        body = {"model": target["id"], "messages": messages, "stream": True, "options": {"num_predict": 4096}}
+    else:
+        # vLLM rejects requests whose prompt plus max_tokens exceed the context, so leave room for the prompt.
+        limit = min(4096, target["context"] // 4) if target["context"] else 4096
+        body = {"model": target["id"], "stream": True, "stream_options": {"include_usage": True},
+                "max_tokens": max(1, limit),
+                "messages": [{k: v for k, v in message.items() if k != "tool_name"} for message in messages]}
+    if tools:
+        body["tools"] = tools
+    return body
+
+
+def model_pass(job, target, messages, deadline, conn_key, tools=None):
+    """One streamed request; returns text, metrics, whether the output limit was hit, and tool calls."""
     timeout = deadline - time.monotonic()
     if timeout <= 0:
         raise TimeoutError()
-    conn = http.client.HTTPConnection(OPTIONS["ollama_host"], OPTIONS["ollama_port"], timeout=timeout)
-    body = {"model": model, "messages": messages, "stream": True,
-            "options": {"num_predict": 4096}}
-    if tools:
-        body["tools"] = tools
-    answer, size, thinking, calls = [], 0, False, []
+    server = target["server"]
+    openai = server["kind"] == "openai"
+    conn = http.client.HTTPConnection(server["host"], server["port"], timeout=timeout)
+    raw, answer, size, thinking = "", "", 0, False
+    end = {"calls": []}
     with LOCK:
         if job.get("cancel"):
             raise Cancelled("")
         CONNS[conn_key] = conn
-    try:
-        conn.request("POST", "/api/chat", encode(body), {"Content-Type": "application/json"})
-        res = conn.getresponse()
-        if res.status != 200:
-            raise Limit(f"Ollama meldet HTTP {res.status}. Prüfe, ob das Modell den gewählten Modus unterstützt.")
+
+    def lines(res):
         for _ in range(50000):
             if job.get("cancel"):
-                raise Cancelled("".join(answer))
+                raise Cancelled(answer)
             if time.monotonic() >= deadline:
                 raise TimeoutError()
             line = res.readline(128 * 1024 + 1)
             if not line:
-                break
+                return
             if len(line) > 128 * 1024:
-                raise Limit("Ollama-Antwort zu groß.")
-            chunk = json.loads(line)
-            if chunk.get("error"):
-                raise Limit("Ollama hat die Anfrage abgebrochen. Prüfe Modell und Kontextlänge.")
-            message = chunk.get("message", {})
-            delta = message.get("content") or ""
-            if message.get("thinking"):
-                if not thinking:
-                    thinking = True
-                    publish(job, phase="Modell denkt nach …")
-                trace(job, str(message["thinking"]))
+                raise Limit(server["name"] + ": Antwort zu groß.")
+            yield line
+
+    try:
+        conn.request("POST", server["base"] + ("/chat/completions" if openai else "/chat"),
+                     encode(chat_body(target, messages, tools)), headers(server))
+        res = conn.getresponse()
+        if res.status != 200:
+            raise Limit(http_problem(server, res))
+        shown = 0
+        for thought, delta in (openai_stream if openai else ollama_stream)(lines(res), server, end):
             size += len(encode(delta)) - 2
             if size > MAX_REPLY - 2:
                 raise Limit("Antwort größer als 64 KiB. Bitte die Frage eingrenzen.")
             if delta:
-                answer.append(delta)
-                publish(job, text="".join(answer), phase="Antwort wird geschrieben …")
-            if isinstance(message.get("tool_calls"), list):
-                calls.extend(c for c in message["tool_calls"] if isinstance(c, dict))
-            if chunk.get("done"):
-                metrics = {key: max(0, min(10**12, int(chunk.get(key) or 0)))
-                           for key in ("prompt_eval_count", "eval_count", "eval_duration")}
-                return "".join(answer), metrics, chunk.get("done_reason") == "length", calls
-        raise OSError("Unfinished Ollama stream")
+                raw += delta
+                if openai:
+                    inline, text = split_thinking(raw)
+                    thought += inline[shown:]
+                    shown = max(shown, len(inline))
+                else:
+                    text = raw
+                if text != answer:
+                    answer = text
+                    publish(job, text=answer, phase="Antwort wird geschrieben …")
+            if thought:
+                if not thinking:
+                    thinking = True
+                    publish(job, phase="Modell denkt nach …")
+                trace(job, thought)
+        return answer, end["metrics"], end["truncated"], end["calls"]
     except (OSError, ValueError, http.client.HTTPException) as exc:
         if job.get("cancel"):
-            raise Cancelled("".join(answer)) from exc
+            raise Cancelled(answer) from exc
         raise
     finally:
         with LOCK:
@@ -816,16 +1039,24 @@ def ollama_pass(job, model, messages, deadline, conn_key, tools=None):
         conn.close()
 
 
+def require_model(name):
+    target = find_model(name)
+    if not target:
+        raise Limit("Das gewählte Modell ist gerade nicht verfügbar.")
+    return target
+
+
 def direct_response(job, model, messages, conn_key):
     deadline = time.monotonic() + OPTIONS["timeout"]
+    target = require_model(model)
     try:
-        answer, metrics, truncated, _ = ollama_pass(job, model, with_time(messages), deadline, conn_key)
+        answer, metrics, truncated, _ = model_pass(job, target, with_time(messages), deadline, conn_key)
     except Cancelled as exc:
         if not usable_answer(exc.partial):
             raise Limit("Antwort gestoppt, bevor Text kam.") from None
         return {"answer": exc.partial, "stopped": True}
     if not usable_answer(answer):
-        raise Limit("Ollama hat keinen Antworttext geliefert.")
+        raise Limit("Das Modell hat keinen Antworttext geliefert.")
     return {"answer": answer, "tokens": metrics, "truncated": truncated}
 
 
@@ -858,6 +1089,7 @@ def tools_response(job, model, messages, conn_key):
     totals = dict.fromkeys(("prompt_eval_count", "eval_count", "eval_duration"), 0)
     used, proposals = [], []
     specs = tool_specs()
+    target = require_model(model)
     try:
         for step in range(MAX_ROUNDS + 1):
             # Last step, or time running out: answer from what was found instead of discarding it.
@@ -865,12 +1097,12 @@ def tools_response(job, model, messages, conn_key):
             if final:
                 messages.append({"role": "user", "content": FINAL_PROMPT})
                 publish(job, text="", phase="Antwort wird zusammengefasst …")
-            text, metrics, truncated, calls = ollama_pass(job, model, messages, deadline, conn_key, None if final else specs)
+            text, metrics, truncated, calls = model_pass(job, target, messages, deadline, conn_key, None if final else specs)
             for key in totals:
                 totals[key] += metrics[key]
             if final or not calls:
                 if not usable_answer(text):
-                    raise Limit("Ollama hat keinen Antworttext geliefert.")
+                    raise Limit("Das Modell hat keinen Antworttext geliefert.")
                 return {"answer": text, "tokens": totals, "truncated": truncated, "tools": used,
                         **({"proposals": proposals} if proposals else {})}
             messages.append({"role": "assistant", "content": text, "tool_calls": calls})
@@ -897,8 +1129,9 @@ def tools_response(job, model, messages, conn_key):
                     failed = result.startswith('{"error"')
                     trace(job, "\n  " + ("✗ " if failed else "✓ ") + result[:300] + ("…" if len(result) > 300 else "") + "\n")
                     used.append(label + (" ✗" if failed else ""))
-                messages.append({"role": "tool", "tool_name": name, "content": result})
-            publish(job, phase="Ollama wertet aus …")
+                messages.append({"role": "tool", "tool_name": name, "content": result,
+                                 **({"tool_call_id": call["id"]} if call.get("id") else {})})
+            publish(job, phase="Modell wertet aus …")
         raise Limit("Zu viele Werkzeugschritte. Bitte die Frage eingrenzen.")
     except Cancelled as exc:
         if usable_answer(exc.partial) and not used:
@@ -916,36 +1149,40 @@ TEST_TOOL = [{"type": "function", "function": {
     "parameters": {"type": "object", "properties": {"room": {"type": "string"}}, "required": ["room"]}}}]
 
 
-def ollama_version():
-    conn = http.client.HTTPConnection(OPTIONS["ollama_host"], OPTIONS["ollama_port"], timeout=5)
-    try:
-        conn.request("GET", "/api/version")
-        res = conn.getresponse()
-        if res.status != 200:
-            raise Limit("HTTP " + str(res.status))
-        return str(json.loads(bounded(res, 4096)).get("version"))[:40]
-    finally:
-        conn.close()
+def find_tested(name):
+    """The test also accepts the plain model ID of an OpenAI-compatible server."""
+    for server in SERVERS:
+        with server["lock"]:
+            server["catalog_expiry"] = 0
+    return find_model(name) or next((target for shown in catalog()["models"] if (target := find_model(shown))
+                                     and target["id"] == name), None)
 
 
 def test_model(model):
-    """Check server, model, answer, tool calling and Home Assistant; stops after the first Ollama failure."""
+    """Check server, model, answer, tool calling and Home Assistant; stops after the first model failure."""
     rows = []
-    address = "{}:{}".format(OPTIONS["ollama_host"], OPTIONS["ollama_port"])
+    target = find_tested(model)
 
     def ask(text, tools=None):
-        return ollama_pass({"sequence": 0}, model, [{"role": "user", "content": text}],
-                           time.monotonic() + OPTIONS["timeout"], ("test", model), tools)
+        return model_pass({"sequence": 0}, target, [{"role": "user", "content": text}],
+                          time.monotonic() + OPTIONS["timeout"], ("test", model), tools)
 
     def server():
-        return address + " · Version " + ollama_version()
+        if not target:
+            parts = list(zip(SERVERS, each_server(server_catalog)))
+            online = [entry["name"] for entry, found in parts if found["connected"]]
+            if not online:
+                raise Limit("; ".join(f"{entry['name']} ({address(entry)}): {found['detail']}" for entry, found in parts))
+            return "erreichbar: " + ", ".join(online)
+        chosen = target["server"]
+        if chosen["kind"] == "ollama":
+            return address(chosen) + " · Version " + str(fetch(chosen, "/version", 5).get("version"))[:40]
+        return address(chosen) + " · " + chosen["name"]
 
     def installed():
-        with MODEL_LOCK:
-            CACHE["catalog_expiry"] = 0
-        if model not in catalog()["models"]:
-            raise Limit("„" + model + "“ ist auf dem Server nicht vorhanden." if model else "Kein Modell ausgewählt.")
-        return model
+        if not target:
+            raise Limit("„" + model + "“ ist auf keinem Server vorhanden." if model else "Kein Modell ausgewählt.")
+        return target["id"] + (f" · Kontext {target['context']} Tokens" if target["context"] else "")
 
     def answer():
         start = time.monotonic()
@@ -958,7 +1195,7 @@ def test_model(model):
     def tools():
         calls = ask("Wie warm ist es im Wohnzimmer? Nutze das Werkzeug get_temperature.", TEST_TOOL)[3]
         if not any((call.get("function") or {}).get("name") == "get_temperature" for call in calls):
-            raise Limit("Das Modell hat das Werkzeug nicht aufgerufen. Für „Ollama + HA-Werkzeuge“ ungeeignet.")
+            raise Limit("Das Modell hat das Werkzeug nicht aufgerufen. Für „Modell + HA-Werkzeuge“ ungeeignet.")
         return "funktioniert"
 
     def home_assistant():
@@ -975,7 +1212,7 @@ def test_model(model):
         rows.append(row)
         return row["ok"]
 
-    if step("Ollama-Server", server) and step("Modell", installed) and step("Antwort", answer):
+    if step("Server", server) and step("Modell", installed) and step("Antwort", answer):
         step("Tool-Calling", tools)
     step("Home-Assistant-API", home_assistant)
     return rows
@@ -998,13 +1235,18 @@ def configured_test():
 
 
 def startup_check():
-    """One line in the app log after every start, so a wrong address is visible immediately."""
-    address = "{}:{}".format(OPTIONS["ollama_host"], OPTIONS["ollama_port"])
-    found = catalog()
-    if found["connected"]:
-        print("Ollama OK:", address, "-", len(found["models"]), "models:", ", ".join(found["models"][:20]) or "none")
-    else:
-        print("Ollama NOT reachable:", address, "- check ollama_host, ollama_port and that Ollama listens on 0.0.0.0")
+    """One line per server in the app log after every start, so a wrong address is visible immediately."""
+    for server, found in zip(SERVERS, each_server(server_catalog)):
+        name = server["name"]
+        if found["connected"]:
+            print(name, "OK:", address(server), "-", len(found["models"]), "models:",
+                  ", ".join(list(found["models"])[:20]) or "none", flush=True)
+        elif server["kind"] == "ollama":
+            print("Ollama NOT reachable:", address(server),
+                  "- check ollama_host, ollama_port and that Ollama listens on 0.0.0.0", flush=True)
+        else:
+            print(name, "NOT reachable:", address(server) + server["base"], "-", found["detail"],
+                  "- check openai_servers and that vLLM runs with --host 0.0.0.0", flush=True)
     if OPTIONS.get("model_test") is True:
         configured_test()
 
@@ -1078,7 +1320,7 @@ def request(uid, msg):
         with LOCK:
             job = JOBS.get((uid, key))
             if not job or job.get("mode") not in ("ollama", "tools"):
-                raise Limit("Nur laufende Ollama-Antworten lassen sich stoppen.")
+                raise Limit("Antworten im Modus HA-MCP lassen sich nicht stoppen.")
             job["cancel"] = True
             publish(job, phase="Wird gestoppt …")
             conn = CONNS.get((uid, key))
@@ -1100,8 +1342,8 @@ def request(uid, msg):
             model = ha_agent()
         elif mode in ("ollama", "tools"):
             model = msg.get("model")
-            if model not in catalog()["models"]:
-                raise Limit("Wähle ein verfügbares lokales Ollama-Modell.")
+            if not find_model(model):
+                raise Limit("Wähle ein verfügbares lokales Modell.")
         else:
             raise ValueError("Invalid mode")
     with LOCK:

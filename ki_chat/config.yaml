@@ -1,7 +1,7 @@
 name: ChatHA
 slug: ki_chat
-version: "2.9.0"
-description: Privater Chat mit Ollama, eigenen HA-Werkzeugen und HA-Konversationsagenten
+version: "2.10.0"
+description: Privater Chat mit Ollama oder vLLM, eigenen HA-Werkzeugen und HA-Konversationsagenten
 arch:
   - amd64
   - aarch64
@@ -20,6 +20,7 @@ map:
 options:
   ollama_host: "192.168.1.10"
   ollama_port: 11434
+  openai_servers: []
   timeout: 180
   ha_mcp_agent: "conversation.qwen4_35b_a3b_2"
   ha_tool_actions: true
@@ -31,6 +32,9 @@ options:
 schema:
   ollama_host: str
   ollama_port: "int(1,65535)"
+  openai_servers:
+    - str
+  openai_api_key: password?
   timeout: "int(15,180)"
   ha_mcp_agent: str
   ha_tool_actions: bool
