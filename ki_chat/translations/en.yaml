@@ -1,45 +1,51 @@
 configuration:
-  ollama_host:
-    name: Ollama address
+  ollama:
+    name: Ollama
+    description: Only fill this in if you use Ollama. A vLLM server does not belong here but in the list below.
+    fields:
+      host:
+        name: IP address
+        description: Private IPv4 address of the Ollama server, for example 192.168.1.10. Leave empty if you do not use Ollama.
+      port:
+        name: Port
+        description: Usually 11434.
+  vllm_servers:
+    name: vLLM and other OpenAI-compatible servers
     description: >-
-      Private IPv4 address of the Ollama server. Test in a terminal (adjust the IP), lists all models:
-      curl http://192.168.1.10:11434/api/tags
-  ollama_port:
-    name: Ollama port
-    description: >-
-      Usually 11434. After saving and restarting, the log shows "Ollama OK" or "Ollama NOT reachable".
-      Full test: switch on "Test model" below.
-  openai_servers:
-    name: OpenAI-compatible servers (vLLM)
-    description: >-
-      One server per entry, name and address separated by a space, for example:
-      OpenAI LAN http://192.168.1.20:8000/v1
-      Only http:// with a private IPv4 address. The models appear in the model list next to those from Ollama.
-  openai_api_key:
-    name: API key for these servers
-    description: Only needed if vLLM was started with --api-key. Used for all OpenAI-compatible servers listed above.
-  timeout:
-    name: Timeout
-    description: Maximum waiting time per question in seconds (15 to 180).
-  ha_mcp_agent:
-    name: HA conversation agent
-    description: Only for the HA-MCP mode. Entity ID, for example conversation.home_assistant.
-  ha_tool_actions:
-    name: Allow controlling devices
-    description: In the mode "Modell + HA-Werkzeuge" the model may control devices. When off it can only read.
-  ha_tool_edit_automations:
-    name: Propose automation changes
-    description: The model may propose changes. Nothing is saved until you click "Übernehmen".
-  model_test:
-    name: Test model
-    description: >-
-      Switch on, save and restart the app. Checks the server, model, answer, tool calling and Home Assistant API.
-      The result appears as a Home Assistant notification and in the log. Switch off afterwards, otherwise it runs on every start.
-  test_model:
-    name: Model to test
-    description: Exact name as in the model list, for example qwen4:35b-a3b. For vLLM the model ID is enough. The log lists the available names after each start.
-  model_notes:
-    name: Notes for the model
-    description: >-
-      Knowledge about your home, one note per entry: what a sensor means and how to calculate values.
-      Used in the mode "Modell + HA-Werkzeuge". Example: PV production today = sensor.pv_all_energie_daily in kWh.
+      For vLLM and other OpenAI-compatible servers, one entry per server.
+      The models appear in the model list after a restart.
+    fields:
+      name:
+        name: Name
+        description: Any name. Shown before the model name in the model list, for example OpenAI LAN.
+      url:
+        name: Address
+        description: Complete with http://, private IPv4 address, port and /v1, for example http://192.168.1.20:8000/v1
+      api_key:
+        name: API key
+        description: Only needed if the server was started with --api-key.
+  home_assistant:
+    name: Home Assistant
+    description: What the model may do in Home Assistant.
+    fields:
+      control_devices:
+        name: Allow controlling devices
+        description: In the mode "Modell + HA-Werkzeuge" the model may control devices. When off it can only read.
+      propose_automations:
+        name: Propose automation changes
+        description: The model may propose changes. Nothing is saved until you click "Übernehmen".
+      mcp_agent:
+        name: Conversation agent for HA-MCP
+        description: Only for the HA-MCP mode. Entity ID, for example conversation.home_assistant.
+  answers:
+    name: Answers
+    description: Waiting time and knowledge about your home.
+    fields:
+      timeout:
+        name: Timeout
+        description: Maximum waiting time per question in seconds (15 to 180).
+      notes:
+        name: Notes for the model
+        description: >-
+          One note per entry: what a sensor means and how to calculate values.
+          Used in the mode "Modell + HA-Werkzeuge". Example: PV production today = sensor.pv_all_energie_daily in kWh.

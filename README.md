@@ -55,19 +55,35 @@ Nur Benutzer-IDs eintragen, niemals Tokens oder Passwörter.
 
 Im Reiter **Konfiguration** der App:
 
-| Option | Bedeutung |
-| --- | --- |
-| `ollama_host` | Private IPv4-Adresse des Ollama-Servers |
-| `ollama_port` | Port von Ollama, normalerweise `11434` |
-| `openai_servers` | OpenAI-kompatible Server wie vLLM, einer pro Eintrag: Name und Adresse, z. B. `OpenAI LAN http://192.168.1.20:8000/v1`. Siehe [vLLM anbinden](#vllm-anbinden) |
-| `openai_api_key` | Nur nötig, wenn vLLM mit `--api-key` läuft. Gilt für alle Server aus `openai_servers` |
-| `timeout` | Maximale Wartezeit pro Anfrage in Sekunden (15–180) |
-| `ha_mcp_agent` | Nur für HA-MCP: Entitäts-ID des Konversationsagenten, z. B. `conversation.home_assistant` |
-| `ha_tool_actions` | `true`: Im Werkzeug-Modus darf das Modell Geräte schalten. `false`: nur lesen |
-| `ha_tool_edit_automations` | `true`: Das Modell darf Änderungen an Automationen vorschlagen. Gespeichert wird erst nach Klick auf **Übernehmen**. Standard: `false` |
-| `model_test` | `true`: Testet beim Start das Modell aus `test_model`. Standard: `false` |
-| `test_model` | Name des zu testenden Modells wie in der Modellauswahl, z. B. `qwen4:35b-a3b`. Bei vLLM reicht die Modell-ID |
-| `model_notes` | Hinweise für das Modell, einer pro Eintrag, z. B. `PV heute = sensor.pv_all_energie_daily in kWh`. Den mitgelieferten Autarkie-Hinweis an eigene Sensoren anpassen |
+**Ollama** – nur ausfüllen, wenn du Ollama nutzt
+
+| Feld | Option | Bedeutung |
+| --- | --- | --- |
+| IP-Adresse | `ollama.host` | Private IPv4-Adresse des Ollama-Servers. Ohne Ollama leer lassen |
+| Port | `ollama.port` | Normalerweise `11434` |
+
+**vLLM und andere OpenAI-kompatible Server** – je Server ein Eintrag, siehe [vLLM anbinden](#vllm-anbinden)
+
+| Feld | Option | Bedeutung |
+| --- | --- | --- |
+| Name | `vllm_servers[].name` | Frei wählbar, steht in der Modellauswahl vor dem Modellnamen |
+| Adresse | `vllm_servers[].url` | Zum Beispiel `http://192.168.1.20:8000/v1` |
+| API-Schlüssel | `vllm_servers[].api_key` | Nur nötig, wenn der Server mit `--api-key` läuft |
+
+**Home Assistant** – was das Modell darf
+
+| Feld | Option | Bedeutung |
+| --- | --- | --- |
+| Geräte schalten erlauben | `home_assistant.control_devices` | Ausgeschaltet kann das Modell im Werkzeug-Modus nur lesen |
+| Änderungen an Automationen vorschlagen | `home_assistant.propose_automations` | Gespeichert wird erst nach Klick auf **Übernehmen**. Standard: aus |
+| Konversationsagent für HA-MCP | `home_assistant.mcp_agent` | Nur für HA-MCP: Entitäts-ID, z. B. `conversation.home_assistant` |
+
+**Antworten**
+
+| Feld | Option | Bedeutung |
+| --- | --- | --- |
+| Zeitlimit | `answers.timeout` | Maximale Wartezeit pro Anfrage in Sekunden (15–180) |
+| Hinweise für das Modell | `answers.notes` | Ein Hinweis pro Eintrag, z. B. `PV heute = sensor.pv_all_energie_daily in kWh`. Den mitgelieferten Autarkie-Hinweis an eigene Sensoren anpassen |
 
 Die Entitäts-ID des Agenten steht unter **Einstellungen → Sprachassistenten** oder in der Entitätsliste mit dem Präfix `conversation.`.
 
@@ -75,7 +91,7 @@ Die Entitäts-ID des Agenten steht unter **Einstellungen → Sprachassistenten**
 
 1. Im Reiter **Info** auf **Starten** klicken.
 2. **In der Seitenleiste anzeigen** einschalten.
-3. Im Reiter **Protokoll** steht nach erfolgreichem Start `ChatHA ready on ingress port 8099`. Fehlt `users.json` oder ist die Ollama-Adresse nicht privat, steht dort der Fehler.
+3. Im Reiter **Protokoll** steht nach erfolgreichem Start `ChatHA ready on ingress port 8099`. Fehlt `users.json`, steht dort der Fehler. Server mit einer nicht privaten oder fehlerhaften Adresse überspringt ChatHA und nennt sie dort.
 4. ChatHA über die Seitenleiste öffnen, oben rechts den Modus (vorausgewählt: **Modell + HA-Werkzeuge**) und direkt darunter ein Modell wählen.
 5. Zum Testen zum Beispiel fragen: „Wie warm ist es im Wohnzimmer?“ Unter der Antwort zeigt „Werkzeugaufrufe“, welche Entitäten gelesen oder geschaltet wurden.
 
@@ -83,11 +99,11 @@ Die Entitäts-ID des Agenten steht unter **Einstellungen → Sprachassistenten**
 
 ChatHA spricht mit jedem Server, der die OpenAI-Chat-API anbietet. An einem laufenden vLLM muss für den Modus „Modell direkt“ nichts geändert werden.
 
-1. Im Reiter **Konfiguration** unter **OpenAI-kompatible Server (vLLM)** einen Eintrag anlegen: `OpenAI LAN http://192.168.1.20:8000/v1`. Alles vor der Adresse ist der angezeigte Name.
-2. Läuft vLLM mit `--api-key`, den Schlüssel bei `openai_api_key` eintragen.
-3. Speichern und die App neu starten. In der Modellauswahl erscheinen die Modelle als `OpenAI LAN: <Modell-ID>`, zusätzlich zu denen von Ollama.
+1. Im Reiter **Konfiguration** unter **vLLM und andere OpenAI-kompatible Server** auf **Hinzufügen** klicken. Name zum Beispiel `OpenAI LAN`, Adresse `http://192.168.1.20:8000/v1`. Die Adresse nicht im Abschnitt **Ollama** eintragen, der bleibt ohne Ollama leer.
+2. Läuft vLLM mit `--api-key`, den Schlüssel im selben Eintrag bei **API-Schlüssel** eintragen.
+3. Speichern und die App neu starten. In der Modellauswahl erscheinen die Modelle als `OpenAI LAN: <Modell-ID>` und, falls eingetragen, die von Ollama.
 
-Für den Modus „Modell + HA-Werkzeuge“ muss vLLM mit Tool-Calling gestartet sein: `--enable-auto-tool-choice` und ein zum Modell passender `--tool-call-parser`, für Qwen 4 laut vLLM-Dokumentation `--tool-call-parser qwen4 --reasoning-parser qwen4`. Welcher Parser zu welchem Modell gehört, steht in der [vLLM-Dokumentation](https://docs.vllm.ai/en/latest/features/tool_calling.html). Der **Modelltest** unten zeigt, ob es klappt.
+Für den Modus „Modell + HA-Werkzeuge“ muss vLLM mit Tool-Calling gestartet sein: `--enable-auto-tool-choice` und ein zum Modell passender `--tool-call-parser`, für Qwen 4 laut vLLM-Dokumentation `--tool-call-parser qwen4 --reasoning-parser qwen4`. Welcher Parser zu welchem Modell gehört, steht in der [vLLM-Dokumentation](https://docs.vllm.ai/en/latest/features/tool_calling.html). Fehlt das, meldet ChatHA es bei der ersten Frage in diesem Modus.
 
 Test von einem Rechner im selben Netz, listet die Modelle auf:
 
@@ -95,14 +111,7 @@ Test von einem Rechner im selben Netz, listet die Modelle auf:
 curl http://192.168.1.20:8000/v1/models
 ```
 
-## Modell testen
-
-**In der App-Konfiguration:**
-
-1. Im Reiter **Konfiguration** den Schalter **Modell testen** einschalten und bei **Zu testendes Modell** den genauen Modellnamen eintragen.
-2. Speichern und die App neu starten.
-3. Das Ergebnis erscheint als Benachrichtigung in Home Assistant und im Reiter **Protokoll**. Geprüft werden Server, Modell, Antwort, Tool-Calling und Home-Assistant-API.
-4. Den Schalter wieder ausschalten, sonst läuft der Test bei jedem Start.
+## Verbindung prüfen
 
 **Im Protokoll:** Nach jedem Start steht im Reiter **Protokoll** für jeden Server entweder `OK` mit den gefundenen Modellen oder `NOT reachable` mit dem Grund.
 
@@ -129,5 +138,7 @@ Klappt `curl` nur direkt auf dem Ollama-Rechner, lauscht Ollama nur lokal. Dann 
 ## Aktualisieren
 
 Bei Installation aus GitHub zeigt Home Assistant neue Versionen automatisch im App-Store an. Bei lokaler Installation die Dateien im Ordner `addons/ki_chat` ersetzen und **Nach Updates suchen** wählen.
+
+Ab Version 2.11.0 ist die Konfiguration in Abschnitte gegliedert. Vorhandene Einstellungen übernimmt ChatHA beim ersten Start nach dem Update. Die Konfiguration deshalb erst nach diesem Start öffnen oder die Seite neu laden. Der frühere Schalter „Modell testen“ entfällt.
 
 Weitere Details zu Datenimport, Speichergrenzen und Chatmodi stehen in [DOCS.md](ki_chat/DOCS.md).
